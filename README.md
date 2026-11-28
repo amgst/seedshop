@@ -11,7 +11,28 @@ Free Shopify demo product, collection, and store template importer powered by Ex
 
 ## Quick Start
 
-1. Copy `.env.example` to `.env` and set your environment variables (`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `APP_URL`, `SESSION_SECRET`).
+1. Copy `.env.example` to `.env` and set your environment variables (`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `APP_URL`, `SESSION_SECRET`, and the `VITE_FIREBASE_*` values).
 2. Install dependencies: `npm install`
 3. Start development server: `npm run dev`
 4. Build & run production server: `npm run build && NODE_ENV=production npm start`
+
+## Deploying
+
+SeedShop needs a **long-running Node server** — `server.js` serves the UI, the Shopify
+OAuth/import API (`/api/*`, with background import jobs), and renders the 620 unique
+product images on the fly (`/media/images/product/<id>-v2.jpg`) from the 20 studio photos
+in `src/assets/images/`. Static/serverless hosts such as plain Vercel only serve the Vite
+build, so images and the Shopify import flow break there.
+
+Use any Docker host (Render, Railway, Fly.io, Google Cloud Run) with the included `Dockerfile`:
+
+- **Build-time variables:** all `VITE_FIREBASE_*` values. Vite bakes them into the browser
+  bundle, so they must be available as Docker build args (Render and Railway pass service env
+  vars to the build automatically; on Fly use `--build-arg`).
+- **Runtime variables:** `APP_URL` (your public `https://` URL — used for OAuth callbacks and
+  the image URLs Shopify downloads), `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_SCOPES`,
+  and `SESSION_SECRET` (a long random string — required so sessions survive restarts).
+- **Persistent volume:** mount one at `/app/.data` to keep connected-store sessions across
+  redeploys. Without it, merchants just reconnect after each deploy.
+- Run a single instance: import job progress is held in memory.
+- In your Shopify Partner app, set the redirect URL to `<APP_URL>/api/shopify/auth/callback`.
