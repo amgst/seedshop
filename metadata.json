@@ -1,0 +1,6 @@
+{
+  "name": "DemoData — Free Shopify Demo Product Importer",
+  "description": "100% free Shopify embedded app to browse 500+ demo products, preview store templates, and import products, variants, images, and collections via Shopify Admin GraphQL API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

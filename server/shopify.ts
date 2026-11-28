@@ -1,0 +1,646 @@
+import crypto from 'node:crypto';
+import type {
+  DemoCollection,
+  DemoProduct,
+  ShopifyStoreConnection,
+} from '../src/shared/types.ts';
+
+export const SHOPIFY_API_VERSION = '2025-01';
+const SHOP_DOMAIN_REGEX = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
+
+export function normalizeShopDomain(input: string): string {
+  let clean = input.trim().toLowerCase();
+  clean = clean.replace(/^https?:\/\//, '');
+  clean = clean.split('/')[0] || '';
+  if (clean && !clean.includes('.')) {
+    clean = `${clean}.myshopify.com`;
+  }
+  return clean;
+}
+
+export function isValidShopDomain(shopDomain: string): boolean {
+  return (
+    shopDomain.length >= 15 &&
+    shopDomain.length <= 128 &&
+    SHOP_DOMAIN_REGEX.test(shopDomain)
+  );
+}
+
+export function verifyShopifyHmac(query: Record<string, unknown>, apiSecret: string): boolean {
+  const hmac = typeof query.hmac === 'string' ? query.hmac : '';
+  if (!hmac || !apiSecret) return false;
+
+  const entries = Object.entries(query)
+    .filter(([key]) => key !== 'hmac' && key !== 'signature')
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, val]) => `${key}=${Array.isArray(val) ? val.join(',') : String(val ?? '')}`)
+    .join('&');
+
+  const computed = crypto.createHmac('sha256', apiSecret).update(entries).digest('hex');
+  const hmacBuf = Buffer.from(hmac, 'utf8');
+  const computedBuf = Buffer.from(computed, 'utf8');
+  if (hmacBuf.length !== computedBuf.length) return false;
+  return crypto.timingSafeEqual(hmacBuf, computedBuf);
+}
+
+export function verifyShopifyWebhookHmac(rawBody: Buffer, hmacHeader: string, apiSecret: string): boolean {
+  if (!hmacHeader || !apiSecret) return false;
+  const computed = crypto
+    .createHmac('sha256', apiSecret)
+    .update(rawBody)
+    .digest('base64');
+  const a = Buffer.from(hmacHeader, 'utf8');
+  const b = Buffer.from(computed, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface GraphQLResponse<T> {
+  data?: T;
+  errors?: Array<{ message: string; extensions?: { code?: string } }>;
+  extensions?: {
+    cost?: {
+      requestedQueryCost?: number;
+      actualQueryCost?: number;
+      throttleStatus?: {
+        maximumAvailable: number;
+        currentlyAvailable: number;
+        restoreRate: number;
+      };
+    };
+  };
+}
+
+export async function shopifyGraphQL<T>(
+  shopDomain: string,
+  accessToken: string,
+  query: string,
+  variables?: Record<string, unknown>,
+  maxRetries = 4
+): Promise<{ data: T; throttleRemaining?: number }> {
+  if (!isValidShopDomain(shopDomain)) {
+    throw new Error(`Invalid Shopify store domain: ${shopDomain}`);
+  }
+
+  const endpoint = `https://${shopDomain}/admin/api/${SHOPIFY_API_VERSION}/graphql.json`;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Shopify-Access-Token': accessToken,
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(
+        `Shopify authentication failed (${response.status}). Check your store permissions and access token.`
+      );
+    }
+
+    if (response.status === 429 || response.status >= 500) {
+      if (attempt < maxRetries) {
+        const retryAfter = Number(response.headers.get('Retry-After') || '0');
+        const backoff = retryAfter > 0 ? retryAfter * 1000 : 600 * Math.pow(2, attempt) + Math.random() * 250;
+        await sleep(backoff);
+        continue;
+      }
+      throw new Error(`Shopify API returned HTTP ${response.status} after ${maxRetries + 1} attempts.`);
+    }
+
+    const payload = (await response.json()) as GraphQLResponse<T>;
+
+    const throttle = payload.extensions?.cost?.throttleStatus;
+    const isThrottled = payload.errors?.some(
+      (e) => e.extensions?.code === 'THROTTLED' || e.message.toLowerCase().includes('throttled')
+    );
+
+    if (isThrottled && attempt < maxRetries) {
+      const waitMs = throttle
+        ? Math.ceil(((250 - Math.min(250, throttle.currentlyAvailable)) / Math.max(1, throttle.restoreRate)) * 1000) + 250
+        : 800 * Math.pow(2, attempt);
+      await sleep(waitMs);
+      continue;
+    }
+
+    if (payload.errors && payload.errors.length > 0) {
+      throw new Error(payload.errors.map((e) => e.message).join('; '));
+    }
+
+    if (!payload.data) {
+      throw new Error('Empty GraphQL response from Shopify.');
+    }
+
+    // Proactive leaky-bucket pacing to prevent hitting 429 during large bulk imports
+    if (throttle && throttle.currentlyAvailable < 220) {
+      const needed = 300 - throttle.currentlyAvailable;
+      const paceMs = Math.min(2500, Math.ceil((needed / Math.max(1, throttle.restoreRate)) * 1000));
+      await sleep(paceMs);
+    }
+
+    return {
+      data: payload.data,
+      throttleRemaining: throttle?.currentlyAvailable,
+    };
+  }
+
+  throw new Error('Shopify API request failed after retries.');
+}
+
+export async function verifyShopifyStoreConnection(
+  shopDomain: string,
+  accessToken: string,
+  connectionMethod: 'oauth' | 'custom_app_token',
+  scopes = 'read_products,write_products'
+): Promise<ShopifyStoreConnection> {
+  const query = `
+    query VerifyShop {
+      shop {
+        name
+        myshopifyDomain
+        currencyCode
+        plan {
+          displayName
+        }
+      }
+    }
+  `;
+
+  const { data } = await shopifyGraphQL<{
+    shop: {
+      name: string;
+      myshopifyDomain: string;
+      currencyCode: string;
+      plan?: { displayName?: string };
+    };
+  }>(shopDomain, accessToken, query);
+
+  return {
+    shopDomain: data.shop.myshopifyDomain || shopDomain,
+    shopName: data.shop.name,
+    currencyCode: data.shop.currencyCode,
+    planName: data.shop.plan?.displayName,
+    scopes,
+    connectionMethod,
+    connectedAt: new Date().toISOString(),
+  };
+}
+
+export async function findExistingProductByDemoId(
+  shopDomain: string,
+  accessToken: string,
+  demoId: string,
+  handle: string
+): Promise<{ id: string; title: string } | null> {
+  const query = `
+    query FindDuplicateProduct($searchQuery: String!) {
+      products(first: 1, query: $searchQuery) {
+        nodes {
+          id
+          title
+          handle
+        }
+      }
+    }
+  `;
+
+  const searchQuery = `tag:'demodata-id:${demoId}' OR handle:'${handle}'`;
+  const { data } = await shopifyGraphQL<{
+    products: { nodes: Array<{ id: string; title: string }> };
+  }>(shopDomain, accessToken, query, { searchQuery });
+
+  return data.products.nodes[0] || null;
+}
+
+export async function findExistingCollectionByHandle(
+  shopDomain: string,
+  accessToken: string,
+  handle: string
+): Promise<{ id: string; title: string } | null> {
+  const query = `
+    query FindCollection($searchQuery: String!) {
+      collections(first: 1, query: $searchQuery) {
+        nodes {
+          id
+          title
+          handle
+        }
+      }
+    }
+  `;
+
+  const { data } = await shopifyGraphQL<{
+    collections: { nodes: Array<{ id: string; title: string }> };
+  }>(shopDomain, accessToken, query, { searchQuery: `handle:'${handle}'` });
+
+  return data.collections.nodes[0] || null;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export async function importProductToShopify(params: {
+  shopDomain: string;
+  accessToken: string;
+  product: DemoProduct;
+  mediaBaseUrl: string;
+  templateTag?: string;
+}): Promise<{
+  status: 'imported' | 'skipped_duplicate';
+  shopifyGid: string;
+  shopifyNumericId: string;
+  warningMessage?: string;
+  throttleRemaining?: number;
+}> {
+  const { shopDomain, accessToken, product, mediaBaseUrl, templateTag } = params;
+
+  // 1. Duplicate check
+  const existing = await findExistingProductByDemoId(
+    shopDomain,
+    accessToken,
+    product.id,
+    product.handle
+  );
+  if (existing) {
+    return {
+      status: 'skipped_duplicate',
+      shopifyGid: existing.id,
+      shopifyNumericId: existing.id.split('/').pop() || existing.id,
+    };
+  }
+
+  // 2. Create base product with productOptions (2025-01 API)
+  const tags = [
+    ...product.tags,
+    'demodata-app',
+    `demodata-id:${product.id}`,
+    ...(templateTag ? [`demodata-template:${templateTag}`] : []),
+  ];
+
+  const productOptions = product.options.slice(0, 3).map((opt) => ({
+    name: opt.name,
+    values: opt.values.map((val) => ({ name: val })),
+  }));
+
+  const createMutation = `
+    mutation CreateDemoProduct($product: ProductCreateInput!) {
+      productCreate(product: $product) {
+        product {
+          id
+          title
+          handle
+          options {
+            id
+            name
+            optionValues {
+              id
+              name
+            }
+          }
+        }
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const createRes = await shopifyGraphQL<{
+    productCreate: {
+      product?: { id: string; title: string; handle: string };
+      userErrors: Array<{ field?: string[]; message: string }>;
+    };
+  }>(shopDomain, accessToken, createMutation, {
+    product: {
+      title: product.title,
+      handle: product.handle,
+      descriptionHtml: `<p>${escapeHtml(product.description)}</p>`,
+      vendor: product.vendor,
+      productType: product.productType,
+      status: product.status,
+      tags,
+      productOptions: productOptions.length > 0 ? productOptions : undefined,
+    },
+  });
+
+  if (createRes.data.productCreate.userErrors.length > 0 || !createRes.data.productCreate.product) {
+    const errMsg = createRes.data.productCreate.userErrors.map((e) => e.message).join('; ') || 'Unknown productCreate error';
+    throw new Error(errMsg);
+  }
+
+  const createdProduct = createRes.data.productCreate.product;
+  let lastThrottle = createRes.throttleRemaining;
+  const warnings: string[] = [];
+
+  // 3. Create variants via productVariantsBulkCreate
+  if (product.variants.length > 0) {
+    const variantsInput = product.variants.map((v) => ({
+      price: v.price,
+      compareAtPrice: v.compareAtPrice || undefined,
+      inventoryItem: {
+        sku: v.sku,
+        tracked: false,
+      },
+      optionValues: Object.entries(v.optionValues).map(([optionName, name]) => ({
+        optionName,
+        name,
+      })),
+    }));
+
+    const bulkVariantsMutation = `
+      mutation CreateProductVariants($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+        productVariantsBulkCreate(
+          productId: $productId
+          strategy: REMOVE_STANDALONE_VARIANT
+          variants: $variants
+        ) {
+          productVariants {
+            id
+            sku
+          }
+          userErrors {
+            field
+            message
+          }
+        }
+      }
+    `;
+
+    try {
+      const varRes = await shopifyGraphQL<{
+        productVariantsBulkCreate: {
+          userErrors: Array<{ field?: string[]; message: string }>;
+        };
+      }>(shopDomain, accessToken, bulkVariantsMutation, {
+        productId: createdProduct.id,
+        variants: variantsInput,
+      });
+      lastThrottle = varRes.throttleRemaining ?? lastThrottle;
+      if (varRes.data.productVariantsBulkCreate.userErrors.length > 0) {
+        warnings.push(
+          `Variants: ${varRes.data.productVariantsBulkCreate.userErrors.map((e) => e.message).join('; ')}`
+        );
+      }
+    } catch (err) {
+      warnings.push(`Variants skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  // 4. Attach product media from publicly reachable HTTPS mediaBaseUrl
+  const cleanBase = mediaBaseUrl.replace(/\/+$/, '');
+  const isPublicHttps = cleanBase.startsWith('https://') && !cleanBase.includes('localhost');
+
+  if (isPublicHttps && product.imagePaths.length > 0) {
+    const mediaInputs = product.imagePaths.map((p) => ({
+      originalSource: p.startsWith('http') ? p : `${cleanBase}${p.startsWith('/') ? '' : '/'}${p}`,
+      alt: product.title,
+      mediaContentType: 'IMAGE',
+    }));
+
+    const mediaMutation = `
+      mutation AttachProductMedia($productId: ID!, $media: [CreateMediaInput!]!) {
+        productCreateMedia(productId: $productId, media: $media) {
+          media {
+            id
+            status
+          }
+          mediaUserErrors {
+            field
+            message
+          }
+        }
+      }
+    `;
+
+    try {
+      const mediaRes = await shopifyGraphQL<{
+        productCreateMedia: {
+          mediaUserErrors: Array<{ field?: string[]; message: string }>;
+        };
+      }>(shopDomain, accessToken, mediaMutation, {
+        productId: createdProduct.id,
+        media: mediaInputs,
+      });
+      lastThrottle = mediaRes.throttleRemaining ?? lastThrottle;
+      if (mediaRes.data.productCreateMedia.mediaUserErrors.length > 0) {
+        warnings.push(
+          `Media note: ${mediaRes.data.productCreateMedia.mediaUserErrors.map((e) => e.message).join('; ')}`
+        );
+      }
+    } catch (err) {
+      warnings.push(`Media note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else if (product.imagePaths.length > 0) {
+    warnings.push('Media skipped because a public HTTPS CDN/APP_URL is required by Shopify.');
+  }
+
+  return {
+    status: 'imported',
+    shopifyGid: createdProduct.id,
+    shopifyNumericId: createdProduct.id.split('/').pop() || createdProduct.id,
+    warningMessage: warnings.length > 0 ? warnings.join(' | ') : undefined,
+    throttleRemaining: lastThrottle,
+  };
+}
+
+export async function createOrGetShopifyCollection(params: {
+  shopDomain: string;
+  accessToken: string;
+  collection: DemoCollection;
+  mediaBaseUrl: string;
+}): Promise<{
+  status: 'imported' | 'skipped_duplicate';
+  shopifyGid: string;
+  shopifyNumericId: string;
+  throttleRemaining?: number;
+}> {
+  const { shopDomain, accessToken, collection, mediaBaseUrl } = params;
+
+  const existing = await findExistingCollectionByHandle(shopDomain, accessToken, collection.slug);
+  if (existing) {
+    return {
+      status: 'skipped_duplicate',
+      shopifyGid: existing.id,
+      shopifyNumericId: existing.id.split('/').pop() || existing.id,
+    };
+  }
+
+  const cleanBase = mediaBaseUrl.replace(/\/+$/, '');
+  const isPublicHttps = cleanBase.startsWith('https://') && !cleanBase.includes('localhost');
+  const imageInput = isPublicHttps
+    ? {
+        src: `${cleanBase}${collection.imagePath}`,
+        altText: collection.title,
+      }
+    : undefined;
+
+  const mutation = `
+    mutation CreateDemoCollection($input: CollectionInput!) {
+      collectionCreate(input: $input) {
+        collection {
+          id
+          title
+          handle
+        }
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const res = await shopifyGraphQL<{
+    collectionCreate: {
+      collection?: { id: string; title: string; handle: string };
+      userErrors: Array<{ field?: string[]; message: string }>;
+    };
+  }>(shopDomain, accessToken, mutation, {
+    input: {
+      title: collection.title,
+      handle: collection.slug,
+      descriptionHtml: `<p>${escapeHtml(collection.description)}</p>`,
+      image: imageInput,
+    },
+  });
+
+  if (res.data.collectionCreate.userErrors.length > 0 || !res.data.collectionCreate.collection) {
+    throw new Error(
+      res.data.collectionCreate.userErrors.map((e) => e.message).join('; ') ||
+        'Unknown collectionCreate error'
+    );
+  }
+
+  const col = res.data.collectionCreate.collection;
+  return {
+    status: 'imported',
+    shopifyGid: col.id,
+    shopifyNumericId: col.id.split('/').pop() || col.id,
+    throttleRemaining: res.throttleRemaining,
+  };
+}
+
+export async function addProductsToShopifyCollection(
+  shopDomain: string,
+  accessToken: string,
+  collectionGid: string,
+  productGids: string[]
+): Promise<void> {
+  if (productGids.length === 0) return;
+
+  const mutation = `
+    mutation AddProductsToCollection($id: ID!, $productIds: [ID!]!) {
+      collectionAddProducts(id: $id, productIds: $productIds) {
+        collection {
+          id
+        }
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  // Batch up to 50 product IDs per call
+  for (let i = 0; i < productGids.length; i += 50) {
+    const chunk = productGids.slice(i, i + 50);
+    await shopifyGraphQL(shopDomain, accessToken, mutation, {
+      id: collectionGid,
+      productIds: chunk,
+    });
+  }
+}
+
+export async function deleteShopifyProduct(
+  shopDomain: string,
+  accessToken: string,
+  shopifyIdOrGid: string
+): Promise<'deleted' | 'not_found'> {
+  const gid = shopifyIdOrGid.startsWith('gid://')
+    ? shopifyIdOrGid
+    : `gid://shopify/Product/${shopifyIdOrGid}`;
+
+  const mutation = `
+    mutation DeleteDemoProduct($input: ProductDeleteInput!) {
+      productDelete(input: $input) {
+        deletedProductId
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const res = await shopifyGraphQL<{
+    productDelete: {
+      deletedProductId?: string;
+      userErrors: Array<{ field?: string[]; message: string }>;
+    };
+  }>(shopDomain, accessToken, mutation, {
+    input: { id: gid },
+  });
+
+  const errs = res.data.productDelete.userErrors;
+  if (errs.length > 0) {
+    const msg = errs.map((e) => e.message).join('; ');
+    if (msg.toLowerCase().includes('does not exist') || msg.toLowerCase().includes('not found')) {
+      return 'not_found';
+    }
+    throw new Error(msg);
+  }
+  return 'deleted';
+}
+
+export async function deleteShopifyCollection(
+  shopDomain: string,
+  accessToken: string,
+  shopifyIdOrGid: string
+): Promise<'deleted' | 'not_found'> {
+  const gid = shopifyIdOrGid.startsWith('gid://')
+    ? shopifyIdOrGid
+    : `gid://shopify/Collection/${shopifyIdOrGid}`;
+
+  const mutation = `
+    mutation DeleteDemoCollection($input: CollectionDeleteInput!) {
+      collectionDelete(input: $input) {
+        deletedCollectionId
+        userErrors {
+          field
+          message
+        }
+      }
+    }
+  `;
+
+  const res = await shopifyGraphQL<{
+    collectionDelete: {
+      deletedCollectionId?: string;
+      userErrors: Array<{ field?: string[]; message: string }>;
+    };
+  }>(shopDomain, accessToken, mutation, {
+    input: { id: gid },
+  });
+
+  const errs = res.data.collectionDelete.userErrors;
+  if (errs.length > 0) {
+    const msg = errs.map((e) => e.message).join('; ');
+    if (msg.toLowerCase().includes('does not exist') || msg.toLowerCase().includes('not found')) {
+      return 'not_found';
+    }
+    throw new Error(msg);
+  }
+  return 'deleted';
+}

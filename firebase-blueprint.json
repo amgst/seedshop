@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account metadata tied to Firebase Authentication UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "Verified user email address."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "ShopifyStore": {
+      "title": "Connected Shopify Store",
+      "description": "Metadata for an installed or connected Shopify store. Access tokens are never stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique store connection document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase UID of the user who connected this store."
+        },
+        "shopDomain": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9\\-]*\\.myshopify\\.com$",
+          "description": "Canonical myshopify.com domain."
+        },
+        "shopName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Merchant store display name."
+        },
+        "scopes": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Granted Shopify Admin API OAuth scopes."
+        },
+        "connectionMethod": {
+          "type": "string",
+          "enum": ["oauth", "custom_app_token"],
+          "description": "How the store was authenticated on the server."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["connected", "disconnected"],
+          "description": "Connection status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when connected."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["id", "ownerId", "shopDomain", "shopName", "connectionMethod", "status", "createdAt", "updatedAt"]
+    },
+    "ImportJob": {
+      "title": "Import Job",
+      "description": "Tracks a bulk product or store template import operation into a Shopify store.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shopDomain": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9\\-]*\\.myshopify\\.com$"
+        },
+        "jobType": {
+          "type": "string",
+          "enum": ["single", "bulk", "template", "collection"]
+        },
+        "templateId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "templateName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "totalCount": {
+          "type": "integer"
+        },
+        "successCount": {
+          "type": "integer"
+        },
+        "failedCount": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["running", "completed", "completed_with_errors", "failed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "shopDomain", "jobType", "totalCount", "successCount", "failedCount", "status", "createdAt", "updatedAt"]
+    },
+    "ImportedResource": {
+      "title": "Imported Shopify Resource",
+      "description": "Tracks an individual Shopify Product or Collection created by DemoData so it can be audited and safely removed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shopDomain": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9\\-]*\\.myshopify\\.com$"
+        },
+        "resourceType": {
+          "type": "string",
+          "enum": ["product", "collection"]
+        },
+        "demoKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "shopifyResourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "templateName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["imported", "failed", "removed"]
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "shopDomain", "resourceType", "demoKey", "shopifyResourceId", "title", "status", "createdAt", "updatedAt"]
+    },
+    "CustomCatalogProduct": {
+      "title": "Custom Catalog Product",
+      "description": "Centrally managed demo product extension stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "price": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Fashion", "Electronics", "Furniture", "Beauty", "Home Decor", "Digital Print"]
+        },
+        "productType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "vendor": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "sku": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 10 product tags."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "DRAFT"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "description", "price", "category", "productType", "vendor", "sku", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "Admin Marker",
+      "description": "Marks a Firebase UID as an application administrator.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles keyed by Firebase UID."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/ShopifyStore" },
+      "description": "Connected Shopify store metadata owned by authenticated users."
+    },
+    "/importJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/ImportJob" },
+      "description": "Import job records owned by authenticated users."
+    },
+    "/importedResources/{resourceId}": {
+      "schema": { "$ref": "#/entities/ImportedResource" },
+      "description": "Individual imported Shopify products and collections tracked for safe cleanup."
+    },
+    "/customCatalogProducts/{productId}": {
+      "schema": { "$ref": "#/entities/CustomCatalogProduct" },
+      "description": "Centrally expandable catalog products created by authenticated users or admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role markers."
+    }
+  }
+}
