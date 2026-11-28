@@ -16,13 +16,22 @@ Free Shopify demo product, collection, and store template importer powered by Ex
 3. Start development server: `npm run dev`
 4. Build & run production server: `npm run build && NODE_ENV=production npm start`
 
+## Product images
+
+All catalog images are pre-rendered and committed under `public/media/images/`
+(1,240 product renders in `product/` plus the 20 base studio photos). Vite copies them into
+`dist/`, so they load as plain static files on any host, Vercel included. If you change the
+catalog or `server/imageRenderer.ts`, regenerate them with `npm run images:export` and commit
+the result.
+
 ## Deploying
 
 SeedShop needs a **long-running Node server** — `server.js` serves the UI, the Shopify
 OAuth/import API (`/api/*`, with background import jobs), and renders the 620 unique
 product images on the fly (`/media/images/product/<id>-v2.jpg`) from the 20 studio photos
 in `src/assets/images/`. Static/serverless hosts such as plain Vercel only serve the Vite
-build, so images and the Shopify import flow break there.
+build, so the catalog API and the Shopify import flow break there (the committed images
+in `public/` still load).
 
 Use any Docker host (Render, Railway, Fly.io, Google Cloud Run) with the included `Dockerfile`:
 
