@@ -347,11 +347,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Initial load of Shopify config & existing session
   useEffect(() => {
     let active = true;
+
+    // Inside the Shopify admin: the store that opened the app is connected automatically
+    // (App Bridge session token -> server token exchange). Returns true on success.
+    const connectEmbeddedStore = async (): Promise<boolean> => {
+      if (!window.shopify?.idToken) return false;
+      try {
+        const idToken = await window.shopify.idToken();
+        const res = await fetch('/api/shopify/embedded/session', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const data = (await res.json()) as {
+          sessionToken?: string;
+          store?: ShopifyStoreConnection;
+          error?: string;
+        };
+        if (!res.ok || !data.sessionToken || !data.store) {
+          console.error('Embedded Shopify connect failed:', data.error || res.status);
+          return false;
+        }
+        if (active) {
+          setShopifySessionToken(data.sessionToken);
+          setShopifyStore(data.store);
+        }
+        return true;
+      } catch (err) {
+        console.error('Embedded Shopify connect failed:', err);
+        return false;
+      }
+    };
+
     (async () => {
       try {
-        const [cfgRes, sessRes] = await Promise.all([
+        const [cfgRes, sessRes, embeddedConnected] = await Promise.all([
           fetch('/api/shopify/config'),
           fetch('/api/shopify/session', { credentials: 'include' }),
+          connectEmbeddedStore(),
         ]);
         if (!active) return;
 
@@ -360,7 +392,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setShopifyConfig(cfg);
           setMediaBaseUrl((prev) => prev || cfg.defaultMediaBaseUrl);
         }
-        if (sessRes.ok) {
+        if (sessRes.ok && !embeddedConnected) {
           const sess = (await sessRes.json()) as {
             connected: boolean;
             store: ShopifyStoreConnection | null;
@@ -383,8 +415,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Listen for OAuth popup completion via postMessage
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
-      const origin = event.origin;
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost')) {
+      // The OAuth callback page is served by this same app, so only trust our own origin.
+      if (event.origin !== window.location.origin) {
         return;
       }
       if (event.data?.type === 'SHOPIFY_OAUTH_SUCCESS') {

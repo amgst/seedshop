@@ -14,3 +14,10 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// Shopify App Bridge global (only present when running inside the Shopify admin).
+interface Window {
+  shopify?: {
+    idToken?: () => Promise<string>;
+  };
+}

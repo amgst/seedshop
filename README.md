@@ -39,7 +39,9 @@ in `public/` still load).
 
 Use any Docker host (Render, Railway, Fly.io, Google Cloud Run) with the included `Dockerfile`:
 
-- **Build-time variables:** all `VITE_FIREBASE_*` values. Vite bakes them into the browser
+- **Build-time variables:** all `VITE_FIREBASE_*` values, plus `SHOPIFY_API_KEY` (the public
+  client ID; it's written into `index.html` so Shopify App Bridge loads when SeedShop is opened
+  inside the Shopify admin, and the store connects automatically). Vite bakes them into the browser
   bundle, so they must be available as Docker build args (Render and Railway pass service env
   vars to the build automatically; on Fly use `--build-arg`).
 - **Runtime variables:** `APP_URL` (your public `https://` URL — used for OAuth callbacks and

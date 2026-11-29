@@ -7,6 +7,7 @@ import { createServer as createViteServer } from 'vite';
 import { CATALOG, getCatalogSummary, PRODUCT_MEDIA_SPECS } from './server/catalog.ts';
 import { renderUniqueProductImage } from './server/imageRenderer.ts';
 import { getTemplateDetailFrom, queryCatalogProducts } from './src/shared/catalogQuery.ts';
+import { exchangeIdTokenForOfflineToken, verifyShopifyIdToken } from './server/embedded.ts';
 import {
   addProductsToShopifyCollection,
   createOrGetShopifyCollection,
@@ -84,6 +85,9 @@ function extractSessionShop(req: express.Request): string | null {
     const token = authHeader.slice('Bearer '.length).trim();
     const verified = verifySessionToken(token);
     if (verified) return verified.shopDomain;
+    // Inside the Shopify admin, App Bridge attaches its own session token.
+    const embedded = verifyShopifyIdToken(token);
+    if (embedded) return embedded.shopDomain;
   }
   const cookies = parseCookies(req.headers.cookie);
   const cookieToken = cookies[COOKIE_NAME];
@@ -404,6 +408,15 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
 
+  // Allow the Shopify admin to frame the app (required for embedded apps).
+  app.use((_req, res, next) => {
+    res.setHeader(
+      'Content-Security-Policy',
+      'frame-ancestors https://admin.shopify.com https://*.myshopify.com https://*.spin.dev;'
+    );
+    next();
+  });
+
   // Serve unique per-product rendered studio JPEGs for UI and Shopify HTTPS media fetch
   app.get('/media/images/product/:filename', async (req, res) => {
     const safeName = path.basename(req.params.filename);
@@ -660,6 +673,45 @@ async function startServer() {
     } catch (err) {
       return res.status(400).json({
         error: err instanceof Error ? err.message : 'Unable to verify Shopify store credentials.',
+      });
+    }
+  });
+
+  // Embedded launch: App Bridge session token -> stored offline token -> SeedShop session.
+  app.post('/api/shopify/embedded/session', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice('Bearer '.length).trim() : '';
+    const verified = idToken ? verifyShopifyIdToken(idToken) : null;
+    if (!verified) {
+      return res.status(401).json({ error: 'Invalid or missing Shopify session token.' });
+    }
+
+    try {
+      // Exchange on every launch so a reinstall never leaves a revoked token behind.
+      const existing = getShopCredentials(verified.shopDomain);
+      try {
+        const { accessToken, scope } = await exchangeIdTokenForOfflineToken(verified.shopDomain, idToken);
+        const storeMeta = existing
+          ? { ...existing.meta, scopes: scope || existing.meta.scopes, connectionMethod: 'oauth' as const }
+          : await verifyShopifyStoreConnection(verified.shopDomain, accessToken, 'oauth', scope);
+        saveShopSession(storeMeta, accessToken);
+      } catch (exchangeErr) {
+        if (!existing) throw exchangeErr;
+        console.warn('Token exchange failed; keeping the stored session:', exchangeErr);
+      }
+      const creds = getShopCredentials(verified.shopDomain);
+      if (!creds) {
+        return res.status(500).json({ error: 'Could not store the Shopify session.' });
+      }
+      return res.json({
+        connected: true,
+        store: creds.meta,
+        sessionToken: signSessionToken(creds.meta.shopDomain),
+      });
+    } catch (err) {
+      console.error('Embedded token exchange failed:', err);
+      return res.status(502).json({
+        error: err instanceof Error ? err.message : 'Shopify token exchange failed.',
       });
     }
   });

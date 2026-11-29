@@ -13,6 +13,8 @@ ARG VITE_FIREBASE_MESSAGING_SENDER_ID
 ARG VITE_FIREBASE_APP_ID
 ARG VITE_FIREBASE_MEASUREMENT_ID
 ARG VITE_FIREBASE_FIRESTORE_DATABASE_ID
+# Public Shopify client ID, written into index.html for App Bridge (embedded admin mode).
+ARG SHOPIFY_API_KEY
 
 COPY package.json ./
 RUN npm install --no-audit --no-fund

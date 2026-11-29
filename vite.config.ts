@@ -2,13 +2,22 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  // The Shopify API key (client ID) is public; App Bridge reads it from a meta tag.
+  const env = loadEnv(mode, process.cwd(), '');
+  const shopifyApiKey = env.SHOPIFY_API_KEY || env.VITE_SHOPIFY_API_KEY || '';
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'inject-shopify-api-key',
+        transformIndexHtml(html: string): string {
+          return html.replace('__SHOPIFY_API_KEY__', shopifyApiKey);
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

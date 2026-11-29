@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Shopify App Bridge: loaded only when SeedShop runs inside the Shopify admin. -->
+    <meta name="shopify-api-key" content="__SHOPIFY_API_KEY__" />
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var embedded = window.self !== window.top || params.has('host') || params.get('embedded') === '1';
+        var meta = document.querySelector('meta[name="shopify-api-key"]');
+        if (embedded && meta && meta.content && meta.content !== '__SHOPIFY_API_KEY__') {
+          document.write('<script src="https://cdn.shopify.com/shopifycloud/app-bridge.js"></script>');
+        }
+      })();
+    </script>
     <title>SeedShop – Free Shopify Demo Product Importer</title>
     <meta
       name="description"
