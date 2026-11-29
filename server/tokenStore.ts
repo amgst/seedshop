@@ -1,238 +1,122 @@
+// Stateless Shopify sessions.
+//
+// SeedShop runs as a serverless function (Vercel), so nothing written to local
+// disk or memory survives between requests. Instead, the SeedShop session token
+// itself carries the store details and the Admin API access token, encrypted
+// with AES-256-GCM and signed with HMAC-SHA256. The browser only ever holds the
+// sealed token; the server decrypts it on each request.
+//
+// Both keys come from SESSION_SECRET (or SHOPIFY_API_SECRET if that is unset),
+// so every function instance can read tokens issued by any other.
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type { ShopifyStoreConnection } from '../src/shared/types.ts';
 
-interface StoredShopRecord {
-  shopDomain: string;
-  shopName: string;
-  planName?: string;
-  currencyCode?: string;
-  scopes: string;
-  connectionMethod: 'oauth' | 'custom_app_token';
-  encryptedToken: string;
-  iv: string;
-  authTag: string;
-  connectedAt: string;
-}
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const VAULT_FILE = path.join(DATA_DIR, 'shopify_sessions.enc.json');
-
-// Derive a 32-byte key from SESSION_SECRET / SHOPIFY_API_SECRET or ephemeral runtime secret
-const RUNTIME_FALLBACK_KEY = crypto.randomBytes(32);
-
-function getEncryptionKey(): Buffer {
+function getSecret(): string {
   const secret = process.env.SESSION_SECRET || process.env.SHOPIFY_API_SECRET;
-  if (!secret || secret.trim().length === 0) {
-    return RUNTIME_FALLBACK_KEY;
+  if (!secret || !secret.trim()) {
+    throw new Error('SESSION_SECRET (or SHOPIFY_API_SECRET) must be set to issue Shopify sessions.');
   }
-  return crypto.createHash('sha256').update(secret).digest();
+  return secret;
 }
 
-function getSigningSecret(): string {
-  return process.env.SESSION_SECRET || process.env.SHOPIFY_API_SECRET || RUNTIME_FALLBACK_KEY.toString('hex');
+function deriveKey(purpose: string): Buffer {
+  return crypto.createHash('sha256').update(`${getSecret()}:${purpose}`).digest();
 }
 
-function ensureDataDir(): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  }
+function sign(payload: string): string {
+  return crypto.createHmac('sha256', deriveKey('sign')).update(payload).digest('base64url');
 }
 
-function readVault(): Record<string, StoredShopRecord> {
-  try {
-    if (!fs.existsSync(VAULT_FILE)) {
-      return {};
-    }
-    const raw = fs.readFileSync(VAULT_FILE, 'utf8');
-    return JSON.parse(raw) as Record<string, StoredShopRecord>;
-  } catch {
-    return {};
-  }
+function signedEncode(data: object): string {
+  const payload = Buffer.from(JSON.stringify(data)).toString('base64url');
+  return `${payload}.${sign(payload)}`;
 }
 
-function writeVault(vault: Record<string, StoredShopRecord>): void {
-  ensureDataDir();
-  fs.writeFileSync(VAULT_FILE, JSON.stringify(vault, null, 2), { mode: 0o600 });
-}
-
-function encryptToken(plainToken: string): { encryptedToken: string; iv: string; authTag: string } {
-  const key = getEncryptionKey();
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(plainToken, 'utf8'), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  return {
-    encryptedToken: encrypted.toString('base64'),
-    iv: iv.toString('base64'),
-    authTag: authTag.toString('base64'),
-  };
-}
-
-function decryptToken(record: StoredShopRecord): string | null {
-  try {
-    const key = getEncryptionKey();
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      key,
-      Buffer.from(record.iv, 'base64')
-    );
-    decipher.setAuthTag(Buffer.from(record.authTag, 'base64'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(record.encryptedToken, 'base64')),
-      decipher.final(),
-    ]);
-    return decrypted.toString('utf8');
-  } catch {
-    return null;
-  }
-}
-
-// In-memory store also mirrors vault so runtime keys work cleanly even across restart when secret is unset
-const memoryStore = new Map<string, { meta: ShopifyStoreConnection; token: string }>();
-
-export function saveShopSession(
-  meta: ShopifyStoreConnection,
-  accessToken: string
-): void {
-  memoryStore.set(meta.shopDomain, { meta, token: accessToken });
-
-  const vault = readVault();
-  const encrypted = encryptToken(accessToken);
-  vault[meta.shopDomain] = {
-    shopDomain: meta.shopDomain,
-    shopName: meta.shopName,
-    planName: meta.planName,
-    currencyCode: meta.currencyCode,
-    scopes: meta.scopes,
-    connectionMethod: meta.connectionMethod,
-    encryptedToken: encrypted.encryptedToken,
-    iv: encrypted.iv,
-    authTag: encrypted.authTag,
-    connectedAt: meta.connectedAt,
-  };
-  writeVault(vault);
-}
-
-export function getShopCredentials(
-  shopDomain: string
-): { meta: ShopifyStoreConnection; accessToken: string } | null {
-  const cached = memoryStore.get(shopDomain);
-  if (cached) {
-    return { meta: cached.meta, accessToken: cached.token };
-  }
-
-  const vault = readVault();
-  const record = vault[shopDomain];
-  if (!record) return null;
-
-  const token = decryptToken(record);
-  if (!token) return null;
-
-  const meta: ShopifyStoreConnection = {
-    shopDomain: record.shopDomain,
-    shopName: record.shopName,
-    planName: record.planName,
-    currencyCode: record.currencyCode,
-    scopes: record.scopes,
-    connectionMethod: record.connectionMethod,
-    connectedAt: record.connectedAt,
-  };
-  memoryStore.set(shopDomain, { meta, token });
-  return { meta, accessToken: token };
-}
-
-export function deleteShopSession(shopDomain: string): void {
-  memoryStore.delete(shopDomain);
-  const vault = readVault();
-  if (vault[shopDomain]) {
-    delete vault[shopDomain];
-    writeVault(vault);
-  }
-}
-
-export function signSessionToken(shopDomain: string): string {
-  const payload = Buffer.from(
-    JSON.stringify({
-      shopDomain,
-      iat: Date.now(),
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
-    })
-  ).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', getSigningSecret())
-    .update(payload)
-    .digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-export function verifySessionToken(token: string): { shopDomain: string } | null {
+function signedDecode<T>(token: string): T | null {
   if (!token || !token.includes('.')) return null;
   const [payload, sig] = token.split('.');
   if (!payload || !sig) return null;
-
-  const expectedSig = crypto
-    .createHmac('sha256', getSigningSecret())
-    .update(payload)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length) return null;
-  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
-
+  let expected: string;
   try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      shopDomain?: string;
-      exp?: number;
-    };
-    if (!parsed.shopDomain || !parsed.exp || Date.now() > parsed.exp) {
-      return null;
-    }
-    return { shopDomain: parsed.shopDomain };
+    expected = sign(payload);
   } catch {
     return null;
   }
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+function encrypt(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', deriveKey('encrypt'), iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return [iv, cipher.getAuthTag(), encrypted].map((b) => b.toString('base64url')).join('.');
+}
+
+function decrypt(sealed: string): string | null {
+  try {
+    const [iv, tag, data] = sealed.split('.').map((part) => Buffer.from(part, 'base64url'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', deriveKey('encrypt'), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+export interface ShopSession {
+  shopDomain: string;
+  meta: ShopifyStoreConnection;
+  accessToken: string;
+}
+
+interface SessionPayload {
+  v: 2;
+  meta: ShopifyStoreConnection;
+  token: string; // encrypted access token
+  exp: number;
+}
+
+/** Seals the store details and access token into a session token for the browser. */
+export function signSessionToken(meta: ShopifyStoreConnection, accessToken: string): string {
+  const payload: SessionPayload = {
+    v: 2,
+    meta,
+    token: encrypt(accessToken),
+    exp: Date.now() + SESSION_TTL_MS,
+  };
+  return signedEncode(payload);
+}
+
+/** Opens a session token. Returns null if it is forged, expired, or from an older format. */
+export function verifySessionToken(token: string): ShopSession | null {
+  const parsed = signedDecode<Partial<SessionPayload>>(token);
+  if (!parsed || parsed.v !== 2 || !parsed.meta?.shopDomain || !parsed.token) return null;
+  if (!parsed.exp || Date.now() > parsed.exp) return null;
+  const accessToken = decrypt(parsed.token);
+  if (!accessToken) return null;
+  return { shopDomain: parsed.meta.shopDomain, meta: parsed.meta, accessToken };
 }
 
 export function signOAuthState(shopDomain: string): string {
-  const nonce = crypto.randomBytes(16).toString('hex');
-  const payload = Buffer.from(
-    JSON.stringify({ shopDomain, nonce, exp: Date.now() + 10 * 60 * 1000 })
-  ).toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', getSigningSecret())
-    .update(payload)
-    .digest('base64url');
-  return `${payload}.${sig}`;
+  return signedEncode({
+    shopDomain,
+    nonce: crypto.randomBytes(16).toString('hex'),
+    exp: Date.now() + OAUTH_STATE_TTL_MS,
+  });
 }
 
 export function verifyOAuthState(state: string): { shopDomain: string } | null {
-  if (!state || !state.includes('.')) return null;
-  const [payload, sig] = state.split('.');
-  if (!payload || !sig) return null;
-
-  const expectedSig = crypto
-    .createHmac('sha256', getSigningSecret())
-    .update(payload)
-    .digest('base64url');
-
-  const sigBuf = Buffer.from(sig);
-  const expectedBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expectedBuf.length) return null;
-  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
-
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      shopDomain?: string;
-      exp?: number;
-    };
-    if (!parsed.shopDomain || !parsed.exp || Date.now() > parsed.exp) {
-      return null;
-    }
-    return { shopDomain: parsed.shopDomain };
-  } catch {
-    return null;
-  }
+  const parsed = signedDecode<{ shopDomain?: string; exp?: number }>(state);
+  if (!parsed?.shopDomain || !parsed.exp || Date.now() > parsed.exp) return null;
+  return { shopDomain: parsed.shopDomain };
 }

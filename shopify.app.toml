@@ -1,0 +1,29 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "edaebc715d8cab77ae58f2dcbdaf3271"
+name = "SeedShop"
+application_url = "https://seedshop.wbify.com"
+embedded = true
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/api/webhooks/shopify"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+  uri = "/api/webhooks/shopify"
+
+[access_scopes]
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
+# Shopify-managed install: these scopes are granted at install and carried by the
+# offline token that SeedShop gets through token exchange inside the admin.
+scopes = "read_products,write_products,read_inventory,write_inventory,read_files,write_files"
+optional_scopes = [ ]
+use_legacy_install_flow = false
+
+[auth]
+# Used by the "Connect Shopify Store" popup when SeedShop is opened outside the admin.
+redirect_urls = [ "https://seedshop.wbify.com/api/shopify/auth/callback" ]

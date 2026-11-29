@@ -28,26 +28,36 @@ Library and Store Templates pages answer from `catalog.json` instead
 If you change the catalog or `server/imageRenderer.ts`, regenerate with
 `npm run export:static` and commit the result.
 
-## Deploying
+## Deploying (Vercel)
 
-SeedShop needs a **long-running Node server** — `server.js` serves the UI, the Shopify
-OAuth/import API (`/api/*`, with background import jobs), and renders the 620 unique
-product images on the fly (`/media/images/product/<id>-v2.jpg`) from the 20 studio photos
-in `src/assets/images/`. Static/serverless hosts such as plain Vercel only serve the Vite
-build, so the catalog API and the Shopify import flow break there (the committed images
-in `public/` still load).
+SeedShop deploys to Vercel like the other Wbify apps: the Vite build is served as static
+files, and the whole Express API (`server/app.ts`) runs as one serverless function
+(`api/index.mjs`). `vercel.json` sets the build command, rewrites `/api/*` to the function,
+and sends the `frame-ancestors` header the Shopify admin needs.
 
-Use any Docker host (Render, Railway, Fly.io, Google Cloud Run) with the included `Dockerfile`:
+The function keeps nothing between requests:
 
-- **Build-time variables:** all `VITE_FIREBASE_*` values, plus `SHOPIFY_API_KEY` (the public
-  client ID; it's written into `index.html` so Shopify App Bridge loads when SeedShop is opened
-  inside the Shopify admin, and the store connects automatically). Vite bakes them into the browser
-  bundle, so they must be available as Docker build args (Render and Railway pass service env
-  vars to the build automatically; on Fly use `--build-arg`).
-- **Runtime variables:** `APP_URL` (your public `https://` URL — used for OAuth callbacks and
-  the image URLs Shopify downloads), `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_SCOPES`,
-  and `SESSION_SECRET` (a long random string — required so sessions survive restarts).
-- **Persistent volume:** mount one at `/app/.data` to keep connected-store sessions across
-  redeploys. Without it, merchants just reconnect after each deploy.
-- Run a single instance: import job progress is held in memory.
-- In your Shopify Partner app, set the redirect URL to `<APP_URL>/api/shopify/auth/callback`.
+- **Sessions** are sealed into the SeedShop session token itself (the access token is
+  AES-256-GCM encrypted, the whole token HMAC-signed; see `server/tokenStore.ts`). No
+  database or disk is needed.
+- **Imports** run as short batches driven by the browser (`/api/shopify/import/plan`, then
+  `collections-batch`, `products-batch` of up to 5, and `link`), so each request fits the
+  60-second limit. Keep the tab open until an import finishes.
+- **Images** are the committed files in `public/media/` (see above).
+
+Vercel environment variables:
+
+| Variable | Notes |
+| --- | --- |
+| `SHOPIFY_API_KEY` | App client ID. Also used at build time for App Bridge. |
+| `SHOPIFY_API_SECRET` | App client secret. |
+| `SESSION_SECRET` | Long random string. Changing it signs everyone out (embedded users reconnect automatically). |
+| `APP_URL` | Optional, e.g. `https://seedshop.wbify.com`. Defaults to the request host. |
+| `SHOPIFY_SCOPES` | Optional; defaults to the scopes in `shopify.app.toml`. |
+| `VITE_FIREBASE_*` | Build-time Firebase web config. |
+
+App URLs, scopes, the OAuth redirect and webhooks are defined in `shopify.app.toml`; push
+them with `shopify app deploy`.
+
+`npm run dev` runs the same API locally through `server.ts` (with Vite middleware). The
+`Dockerfile` still works if you ever want a long-running host instead.

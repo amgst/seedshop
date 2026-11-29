@@ -8,3 +8,6 @@ coverage/
 !.env.example
 .data/
 server.js
+server-dist/
+.shopify/
+.vercel/

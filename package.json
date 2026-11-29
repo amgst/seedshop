@@ -5,13 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
-    "build": "vite build && npm run build:server",
+    "build": "vite build && npm run build:server && npm run build:api",
     "start": "node server.js",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "clean": "rm -rf dist server.js server-dist",
     "lint": "tsc --noEmit",
     "build:server": "esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=server.js",
-    "export:static": "tsx scripts/export-static.ts"
+    "export:static": "tsx scripts/export-static.ts",
+    "build:api": "esbuild server/app.ts --bundle --platform=node --format=esm --packages=external --outfile=server-dist/app.mjs"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

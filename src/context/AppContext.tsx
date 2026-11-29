@@ -24,6 +24,7 @@ import type {
   CleanupResourceInput,
   CleanupResultItem,
   DemoProduct,
+  ImportItemResult,
   ImportJobProgress,
   ShopifyStoreConnection,
 } from '../shared/types.ts';
@@ -109,6 +110,23 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
+// Batch sizes for the browser-driven import (the server caps them at 5 and 10).
+const PRODUCTS_PER_BATCH = 4;
+const COLLECTIONS_PER_BATCH = 10;
+const CLEANUP_PER_BATCH = 20;
+
+/** What /api/shopify/import/plan returns: everything to import, in order. */
+interface ImportPlan {
+  jobType: ImportJobProgress['jobType'];
+  templateId?: string;
+  templateName?: string;
+  templateTag?: string;
+  collections: Array<{ id: string; title: string; slug: string; category: string }>;
+  products: Array<{ id: string; title: string; category: string; collectionSlugs: string[] }>;
+  customProducts: DemoProduct[];
+  totalCount: number;
+}
+
 function tsToMs(val: unknown): number {
   if (!val) return Date.now();
   if (typeof val === 'object' && val !== null && 'toMillis' in val) {
@@ -136,7 +154,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [customProducts, setCustomProducts] = useState<DemoProduct[]>([]);
 
   const [activeJob, setActiveJob] = useState<ImportJobProgress | null>(null);
-  const pollingRef = useRef<number | null>(null);
+  const importRunningRef = useRef(false);
   const recordedJobsRef = useRef<Set<string>>(new Set());
 
   const apiFetch = useCallback(
@@ -573,103 +591,198 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
-  const pollJobUntilDone = useCallback(
-    (jobId: string) => {
-      if (pollingRef.current) {
-        window.clearInterval(pollingRef.current);
-      }
-
-      const fetchOnce = async () => {
-        try {
-          const res = await apiFetch(`/api/shopify/import/jobs/${encodeURIComponent(jobId)}`);
-          if (!res.ok) return;
-          const job = (await res.json()) as ImportJobProgress;
-          setActiveJob(job);
-          if (job.status !== 'running') {
-            if (pollingRef.current) {
-              window.clearInterval(pollingRef.current);
-              pollingRef.current = null;
-            }
-            void persistCompletedJob(job);
-          }
-        } catch (err) {
-          console.error('Job poll error:', err);
-        }
-      };
-
-      void fetchOnce();
-      pollingRef.current = window.setInterval(fetchOnce, 700);
-    },
-    [apiFetch, persistCompletedJob]
-  );
-
-  useEffect(() => {
-    return () => {
-      if (pollingRef.current) {
-        window.clearInterval(pollingRef.current);
-      }
-    };
-  }, []);
-
-  const startProductImport = useCallback(
-    async (productIds: string[], customToInclude: DemoProduct[] = []) => {
+  // Imports run as a series of short API calls driven from here, so each request
+  // fits a serverless time limit and progress never depends on server memory.
+  // Keep the tab open until the import finishes.
+  const runImportJob = useCallback(
+    async (planRequest: Record<string, unknown>, fallbackError: string) => {
       if (!shopifyStore) {
         setConnectModalOpen(true);
         return;
       }
-      const res = await apiFetch('/api/shopify/import/products', {
-        method: 'POST',
-        body: JSON.stringify({
-          productIds,
-          customProducts: customToInclude,
-          mediaBaseUrl,
-        }),
-      });
-      const data = (await res.json()) as { jobId?: string; totalCount?: number; error?: string };
-      if (!res.ok || !data.jobId) {
-        throw new Error(data.error || 'Failed to start Shopify product import.');
+      if (importRunningRef.current) {
+        throw new Error('An import is already running. Wait for it to finish first.');
       }
-      pollJobUntilDone(data.jobId);
+
+      const post = async <T,>(url: string, body: unknown): Promise<T> => {
+        const res = await apiFetch(url, { method: 'POST', body: JSON.stringify(body) });
+        const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+        if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+        return data;
+      };
+
+      let plan: ImportPlan;
+      try {
+        plan = await post<ImportPlan>('/api/shopify/import/plan', planRequest);
+      } catch (err) {
+        throw new Error(err instanceof Error && err.message ? err.message : fallbackError);
+      }
+
+      importRunningRef.current = true;
+      let job: ImportJobProgress = {
+        jobId: `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`,
+        shopDomain: shopifyStore.shopDomain,
+        jobType: plan.jobType,
+        templateId: plan.templateId,
+        templateName: plan.templateName,
+        status: 'running',
+        totalCount: plan.totalCount,
+        processedCount: 0,
+        successCount: 0,
+        failedCount: 0,
+        skippedDuplicatesCount: 0,
+        results: [],
+        startedAt: new Date().toISOString(),
+      };
+      const publish = (patch: Partial<ImportJobProgress>) => {
+        job = { ...job, ...patch };
+        setActiveJob(job);
+      };
+      const addResults = (results: ImportItemResult[], throttleRemaining?: number) => {
+        publish({
+          results: [...job.results, ...results],
+          processedCount: job.processedCount + results.length,
+          successCount: job.successCount + results.filter((r) => r.status === 'imported').length,
+          skippedDuplicatesCount:
+            job.skippedDuplicatesCount + results.filter((r) => r.status === 'skipped_duplicate').length,
+          failedCount: job.failedCount + results.filter((r) => r.status === 'failed').length,
+          throttleRemaining: throttleRemaining ?? job.throttleRemaining,
+        });
+      };
+      const failed = (
+        resourceType: ImportItemResult['resourceType'],
+        item: { id: string; title: string; category: string },
+        err: unknown
+      ): ImportItemResult => ({
+        resourceType,
+        demoKey: item.id,
+        title: item.title,
+        category: item.category,
+        templateName: plan.templateName,
+        status: 'failed',
+        errorMessage: err instanceof Error ? err.message : String(err),
+        timestamp: new Date().toISOString(),
+      });
+
+      publish({});
+
+      // The caller returns as soon as the plan is accepted; the batches continue below.
+      void (async () => {
+        try {
+          // Step 1: collections
+          const collectionGids: Record<string, string> = {};
+          for (let i = 0; i < plan.collections.length; i += COLLECTIONS_PER_BATCH) {
+            const batch = plan.collections.slice(i, i + COLLECTIONS_PER_BATCH);
+            publish({ currentItemTitle: `Collection: ${batch.map((c) => c.title).join(', ')}` });
+            try {
+              const data = await post<{
+                results: ImportItemResult[];
+                collectionGids: Record<string, string>;
+                throttleRemaining?: number;
+              }>('/api/shopify/import/collections-batch', {
+                collectionIds: batch.map((c) => c.id),
+                templateName: plan.templateName,
+                mediaBaseUrl,
+              });
+              Object.assign(collectionGids, data.collectionGids);
+              addResults(data.results, data.throttleRemaining);
+            } catch (err) {
+              addResults(batch.map((c) => failed('collection', c, err)));
+            }
+          }
+
+          // Step 2: products, a few per request
+          const queue = [
+            ...plan.products.map((p) => ({ ...p, custom: null as DemoProduct | null })),
+            ...plan.customProducts.map((p) => ({
+              id: p.id,
+              title: p.title,
+              category: p.category,
+              collectionSlugs: [] as string[],
+              custom: p as DemoProduct | null,
+            })),
+          ];
+          const productGidsBySlug = new Map<string, string[]>();
+          for (let i = 0; i < queue.length; i += PRODUCTS_PER_BATCH) {
+            const batch = queue.slice(i, i + PRODUCTS_PER_BATCH);
+            publish({
+              currentItemTitle: batch.length > 1 ? `${batch[0].title} +${batch.length - 1} more` : batch[0].title,
+            });
+            try {
+              const data = await post<{ results: ImportItemResult[]; throttleRemaining?: number }>(
+                '/api/shopify/import/products-batch',
+                {
+                  productIds: batch.filter((b) => !b.custom).map((b) => b.id),
+                  customProducts: batch.flatMap((b) => (b.custom ? [b.custom] : [])),
+                  templateTag: plan.templateTag,
+                  templateName: plan.templateName,
+                  mediaBaseUrl,
+                }
+              );
+              for (const r of data.results) {
+                if (r.status === 'failed' || !r.shopifyGid) continue;
+                const source = batch.find((b) => b.id === r.demoKey);
+                for (const slug of source?.collectionSlugs || []) {
+                  if (!collectionGids[slug]) continue;
+                  productGidsBySlug.set(slug, [...(productGidsBySlug.get(slug) || []), r.shopifyGid]);
+                }
+              }
+              addResults(data.results, data.throttleRemaining);
+            } catch (err) {
+              addResults(batch.map((b) => failed('product', b, err)));
+            }
+          }
+
+          // Step 3: add the imported products to their collections
+          for (const [slug, collectionGid] of Object.entries(collectionGids)) {
+            const productGids = productGidsBySlug.get(slug) || [];
+            if (productGids.length === 0) continue;
+            publish({ currentItemTitle: `Linking products to ${slug}` });
+            try {
+              await post('/api/shopify/import/link', { collectionGid, productGids });
+            } catch (err) {
+              console.error(`Failed linking products to collection ${slug}:`, err);
+            }
+          }
+
+          publish({
+            currentItemTitle: undefined,
+            completedAt: new Date().toISOString(),
+            status:
+              job.failedCount === 0
+                ? 'completed'
+                : job.successCount > 0 || job.skippedDuplicatesCount > 0
+                  ? 'completed_with_errors'
+                  : 'failed',
+          });
+          void persistCompletedJob(job);
+        } finally {
+          importRunningRef.current = false;
+        }
+      })();
     },
-    [shopifyStore, apiFetch, mediaBaseUrl, pollJobUntilDone]
+    [shopifyStore, apiFetch, mediaBaseUrl, persistCompletedJob]
+  );
+
+  const startProductImport = useCallback(
+    (productIds: string[], customToInclude: DemoProduct[] = []) =>
+      runImportJob(
+        { kind: 'products', productIds, customProducts: customToInclude },
+        'Failed to start Shopify product import.'
+      ),
+    [runImportJob]
   );
 
   const startTemplateImport = useCallback(
-    async (templateId: string) => {
-      if (!shopifyStore) {
-        setConnectModalOpen(true);
-        return;
-      }
-      const res = await apiFetch('/api/shopify/import/template', {
-        method: 'POST',
-        body: JSON.stringify({ templateId, mediaBaseUrl }),
-      });
-      const data = (await res.json()) as { jobId?: string; error?: string };
-      if (!res.ok || !data.jobId) {
-        throw new Error(data.error || 'Failed to start store template import.');
-      }
-      pollJobUntilDone(data.jobId);
-    },
-    [shopifyStore, apiFetch, mediaBaseUrl, pollJobUntilDone]
+    (templateId: string) =>
+      runImportJob({ kind: 'template', templateId }, 'Failed to start store template import.'),
+    [runImportJob]
   );
 
   const startCollectionImport = useCallback(
-    async (collectionId: string) => {
-      if (!shopifyStore) {
-        setConnectModalOpen(true);
-        return;
-      }
-      const res = await apiFetch('/api/shopify/import/collection', {
-        method: 'POST',
-        body: JSON.stringify({ collectionId, mediaBaseUrl }),
-      });
-      const data = (await res.json()) as { jobId?: string; error?: string };
-      if (!res.ok || !data.jobId) {
-        throw new Error(data.error || 'Failed to start collection import.');
-      }
-      pollJobUntilDone(data.jobId);
-    },
-    [shopifyStore, apiFetch, mediaBaseUrl, pollJobUntilDone]
+    (collectionId: string) =>
+      runImportJob({ kind: 'collection', collectionId }, 'Failed to start collection import.'),
+    [runImportJob]
   );
 
   const cleanupResources = useCallback(
@@ -690,14 +803,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         shopifyResourceId: r.shopifyResourceId,
         title: r.title,
       }));
-      const res = await apiFetch('/api/shopify/cleanup', {
-        method: 'POST',
-        body: JSON.stringify({ resources: payload }),
-      });
-      const data = (await res.json()) as { results?: CleanupResultItem[]; error?: string };
-      if (!res.ok || !data.results) {
-        throw new Error(data.error || 'Failed to clean up Shopify demo resources.');
+      // Delete in small batches so each request stays well inside the function time limit.
+      const allResults: CleanupResultItem[] = [];
+      for (let i = 0; i < payload.length; i += CLEANUP_PER_BATCH) {
+        const res = await apiFetch('/api/shopify/cleanup', {
+          method: 'POST',
+          body: JSON.stringify({ resources: payload.slice(i, i + CLEANUP_PER_BATCH) }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { results?: CleanupResultItem[]; error?: string };
+        if (!res.ok || !data.results) {
+          if (allResults.length === 0) {
+            throw new Error(data.error || 'Failed to clean up Shopify demo resources.');
+          }
+          break; // keep what was already removed
+        }
+        allResults.push(...data.results);
       }
+      const data = { results: allResults };
 
       const deletedIds = new Set(
         data.results
