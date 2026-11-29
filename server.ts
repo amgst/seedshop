@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { CATALOG, getCatalogSummary, PRODUCT_MEDIA_SPECS } from './server/catalog.ts';
 import { renderUniqueProductImage } from './server/imageRenderer.ts';
+import { getTemplateDetailFrom, queryCatalogProducts } from './src/shared/catalogQuery.ts';
 import {
   addProductsToShopifyCollection,
   createOrGetShopifyCollection,
@@ -692,65 +693,17 @@ async function startServer() {
   });
 
   app.get('/api/catalog/products', (req, res) => {
-    const search = String(req.query.search || '').trim().toLowerCase();
-    const category = String(req.query.category || 'All');
-    const productType = String(req.query.productType || 'All');
-    const status = String(req.query.status || 'All');
-    const idsOnly = req.query.idsOnly === 'true';
-    const page = Math.max(1, Number(req.query.page || 1));
-    const limit = Math.min(100, Math.max(1, Number(req.query.limit || 24)));
-
-    let filtered = CATALOG.products;
-    if (category && category !== 'All') {
-      filtered = filtered.filter((p) => p.category === category);
-    }
-    if (productType && productType !== 'All') {
-      filtered = filtered.filter((p) => p.productType === productType);
-    }
-    if (status && status !== 'All') {
-      filtered = filtered.filter((p) => p.status === status);
-    }
-    if (search) {
-      filtered = filtered.filter(
-        (p) =>
-          p.title.toLowerCase().includes(search) ||
-          p.vendor.toLowerCase().includes(search) ||
-          p.sku.toLowerCase().includes(search) ||
-          p.productType.toLowerCase().includes(search) ||
-          p.tags.some((t) => t.toLowerCase().includes(search))
-      );
-    }
-
-    if (idsOnly) {
-      return res.json({
-        total: filtered.length,
-        ids: filtered.map((p) => p.id),
-      });
-    }
-
-    const total = filtered.length;
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const safePage = Math.min(page, totalPages);
-    const start = (safePage - 1) * limit;
-    const items = filtered.slice(start, start + limit);
-
-    const productTypes = Array.from(
-      new Set(
-        (category !== 'All'
-          ? CATALOG.products.filter((p) => p.category === category)
-          : CATALOG.products
-        ).map((p) => p.productType)
-      )
-    ).sort();
-
-    return res.json({
-      items,
-      total,
-      page: safePage,
-      limit,
-      totalPages,
-      productTypes,
-    });
+    res.json(
+      queryCatalogProducts(CATALOG, {
+        search: String(req.query.search || ''),
+        category: String(req.query.category || 'All'),
+        productType: String(req.query.productType || 'All'),
+        status: String(req.query.status || 'All'),
+        idsOnly: req.query.idsOnly === 'true',
+        page: Number(req.query.page || 1),
+        limit: Number(req.query.limit || 24),
+      })
+    );
   });
 
   app.get('/api/catalog/products/:id', (req, res) => {
@@ -770,14 +723,11 @@ async function startServer() {
   });
 
   app.get('/api/catalog/templates/:id', (req, res) => {
-    const template = CATALOG.templates.find((t) => t.id === req.params.id);
-    if (!template) {
+    const detail = getTemplateDetailFrom(CATALOG, req.params.id);
+    if (!detail) {
       return res.status(404).json({ error: 'Store template not found' });
     }
-    const collections = CATALOG.collections.filter((c) => c.templateId === template.id);
-    const productIdSet = new Set(template.productIds);
-    const products = CATALOG.products.filter((p) => productIdSet.has(p.id));
-    return res.json({ template, collections, products });
+    return res.json(detail);
   });
 
   // ---------------------------------------------------------

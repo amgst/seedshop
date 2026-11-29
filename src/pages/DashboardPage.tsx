@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import type { CategoryName, StoreTemplate } from '../shared/types.ts';
+import { catalogFetch } from '../lib/catalogApi.ts';
 
 interface CatalogSummary {
   totalProducts: number;
@@ -74,8 +75,8 @@ export function DashboardPage() {
     (async () => {
       try {
         const [sumRes, tplRes] = await Promise.all([
-          fetch('/api/catalog/summary'),
-          fetch('/api/catalog/templates'),
+          catalogFetch('/api/catalog/summary'),
+          catalogFetch('/api/catalog/templates'),
         ]);
         if (!active) return;
         if (sumRes.ok) {

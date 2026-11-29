@@ -17,6 +17,7 @@ import {
 import { CATEGORIES, type CategoryName, type DemoProduct } from '../shared/types.ts';
 import { useApp } from '../context/AppContext.tsx';
 import { ProductPreviewDrawer } from '../components/ProductPreviewDrawer.tsx';
+import { catalogFetch } from '../lib/catalogApi.ts';
 
 interface ProductsApiResponse {
   items: DemoProduct[];
@@ -91,7 +92,7 @@ export function ProductLibraryPage() {
         page: String(page),
         limit: '24',
       });
-      const res = await fetch(`/api/catalog/products?${params.toString()}`);
+      const res = await catalogFetch(`/api/catalog/products?${params.toString()}`);
       if (res.ok) {
         setData((await res.json()) as ProductsApiResponse);
       }
@@ -152,7 +153,7 @@ export function ProductLibraryPage() {
         search: debouncedSearch,
         idsOnly: 'true',
       });
-      const res = await fetch(`/api/catalog/products?${params.toString()}`);
+      const res = await catalogFetch(`/api/catalog/products?${params.toString()}`);
       if (res.ok) {
         const json = (await res.json()) as { ids: string[] };
         const next = new Set(json.ids);

@@ -7,6 +7,7 @@ import type {
   StoreTemplate,
 } from '../src/shared/types.ts';
 import type { FocalBox, ProductMediaSpec } from './imageRenderer.ts';
+import { getCatalogSummaryFrom } from '../src/shared/catalogQuery.ts';
 
 const FILE_FASHION_APPAREL = 'demo_fashion_apparel_1795857725011.jpg';
 const FILE_FASHION_KNITWEAR = 'fashion_knitwear_shirts_1795860342779.jpg';
@@ -1313,21 +1314,5 @@ function generateCatalog(): {
 export const CATALOG = generateCatalog();
 
 export function getCatalogSummary() {
-  const categoryCounts: Record<CategoryName, number> = {
-    Fashion: 0,
-    Electronics: 0,
-    Furniture: 0,
-    Beauty: 0,
-    'Home Decor': 0,
-    'Digital Print': 0,
-  };
-  for (const p of CATALOG.products) {
-    categoryCounts[p.category]++;
-  }
-  return {
-    totalProducts: CATALOG.products.length,
-    totalCollections: CATALOG.collections.length,
-    totalTemplates: CATALOG.templates.length,
-    categoryCounts,
-  };
+  return getCatalogSummaryFrom(CATALOG);
 }

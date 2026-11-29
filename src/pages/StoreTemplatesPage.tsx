@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { Layers, UploadCloud, Eye, Check, X, Loader2, FolderPlus } from 'lucide-react';
 import type { DemoCollection, DemoProduct, StoreTemplate } from '../shared/types.ts';
 import { useApp } from '../context/AppContext.tsx';
+import { catalogFetch } from '../lib/catalogApi.ts';
 
 interface TemplateDetail {
   template: StoreTemplate;
@@ -28,8 +29,8 @@ export function StoreTemplatesPage() {
     (async () => {
       try {
         const [tplRes, colRes] = await Promise.all([
-          fetch('/api/catalog/templates'),
-          fetch('/api/catalog/collections'),
+          catalogFetch('/api/catalog/templates'),
+          catalogFetch('/api/catalog/collections'),
         ]);
         if (!active) return;
         if (tplRes.ok) {
@@ -53,7 +54,7 @@ export function StoreTemplatesPage() {
     setDetailLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/catalog/templates/${encodeURIComponent(templateId)}`);
+      const res = await catalogFetch(`/api/catalog/templates/${encodeURIComponent(templateId)}`);
       if (res.ok) {
         setDetail((await res.json()) as TemplateDetail);
       }

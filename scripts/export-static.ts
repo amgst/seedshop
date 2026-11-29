@@ -1,10 +1,13 @@
-// Pre-renders every catalog product image into public/media/images so the
-// images are plain static files (committed to git, served by Vite/Vercel
-// without the Express server). Re-run after changing the catalog or renderer:
-//   npm run images:export
+// Writes the static copy of the catalog into public/ so the app works on a
+// static host (Vercel) without the Express server:
+//   - public/catalog.json           read by src/lib/catalogApi.ts as a fallback
+//   - public/media/images/*.jpg     the 20 base studio photos
+//   - public/media/images/product/  every rendered product image
+// Re-run after changing the catalog or the image renderer, then commit:
+//   npm run export:static
 import fs from 'node:fs';
 import path from 'node:path';
-import { PRODUCT_MEDIA_SPECS } from '../server/catalog.ts';
+import { CATALOG, PRODUCT_MEDIA_SPECS } from '../server/catalog.ts';
 import { renderUniqueProductImage } from '../server/imageRenderer.ts';
 
 const root = process.cwd();
@@ -12,6 +15,8 @@ const srcDir = path.join(root, 'src/assets/images');
 const outDir = path.join(root, 'public/media/images');
 const productDir = path.join(outDir, 'product');
 fs.mkdirSync(productDir, { recursive: true });
+
+fs.writeFileSync(path.join(root, 'public/catalog.json'), JSON.stringify(CATALOG));
 
 // Base studio images (category tiles, collection/template covers).
 let baseCount = 0;
@@ -37,5 +42,5 @@ for (const [id, spec] of PRODUCT_MEDIA_SPECS) {
   }
 }
 
-console.log(`Copied ${baseCount} base images, rendered ${rendered} product images, ${missing} missing.`);
+console.log(`Wrote public/catalog.json (${CATALOG.products.length} products). Copied ${baseCount} base images, rendered ${rendered} product images, ${missing} missing.`);
 if (missing > 0) process.exit(1);

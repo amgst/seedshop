@@ -16,13 +16,17 @@ Free Shopify demo product, collection, and store template importer powered by Ex
 3. Start development server: `npm run dev`
 4. Build & run production server: `npm run build && NODE_ENV=production npm start`
 
-## Product images
+## Static catalog & images
 
-All catalog images are pre-rendered and committed under `public/media/images/`
-(1,240 product renders in `product/` plus the 20 base studio photos). Vite copies them into
-`dist/`, so they load as plain static files on any host, Vercel included. If you change the
-catalog or `server/imageRenderer.ts`, regenerate them with `npm run images:export` and commit
-the result.
+The catalog and all of its images are also committed as plain files under `public/`:
+`public/catalog.json`, the 20 base studio photos in `public/media/images/`, and the 1,240
+product renders in `public/media/images/product/`. Vite copies them into `dist/`. When the
+Express API isn't reachable (for example on a static Vercel deploy), the Dashboard, Product
+Library and Store Templates pages answer from `catalog.json` instead
+(`src/lib/catalogApi.ts`). Connecting a store and importing still need the server.
+
+If you change the catalog or `server/imageRenderer.ts`, regenerate with
+`npm run export:static` and commit the result.
 
 ## Deploying
 
