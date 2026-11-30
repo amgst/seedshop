@@ -150,12 +150,53 @@ function makeRoundedMaskSvg(width: number, height: number, rx: number): Buffer {
   );
 }
 
+/** Number of rendered gallery images per catalog product. */
+export const PRODUCT_IMAGE_SLOTS = 5;
+
+/**
+ * Per-slot render plan. Slots 0 and 1 are the original main/alt renders and stay
+ * byte-identical to earlier exports; slots 2-4 add extra gallery views.
+ *  - slot 2: tight full-bleed macro detail of the primary photo
+ *  - slot 3: secondary photo as hero, in a layout not used by slots 0-1
+ *  - slot 4: primary photo, mirrored pan, in another unused layout
+ */
+const SLOT_KEYS = ['main', 'alt', 'detail', 'secondary', 'gallery'] as const;
+
+function slotHash(productId: string, index: number, slot: number): Buffer {
+  return crypto
+    .createHash('sha256')
+    .update(`${productId}:${index}:${SLOT_KEYS[slot]}:v2`)
+    .digest();
+}
+
+function baseLayoutIndex(spec: ProductMediaSpec, hash: Buffer, isAlt: boolean): number {
+  return (spec.index + (isAlt ? 2 : 0) + (hash[7] % 3)) % 6;
+}
+
+/** Filename suffix for a slot: '', '-alt', '-3', '-4', '-5' (then '-v2.jpg'). */
+export function productImageFilename(productId: string, slot: number): string {
+  const suffix = slot === 0 ? '' : slot === 1 ? '-alt' : `-${slot + 1}`;
+  return `${productId}${suffix}-v2.jpg`;
+}
+
+/** Inverse of productImageFilename; returns null when the name is not a product render. */
+export function parseProductImageFilename(name: string): { productId: string; slot: number } | null {
+  const match = /^([a-z0-9-]+?)(?:-(alt|[2-9]))?(?:-v\d+)?\.jpg$/i.exec(name);
+  if (!match) return null;
+  const tag = match[2];
+  const slot = !tag ? 0 : tag.toLowerCase() === 'alt' ? 1 : Number(tag) - 1;
+  if (slot < 0 || slot >= PRODUCT_IMAGE_SLOTS) return null;
+  return { productId: match[1], slot };
+}
+
 export async function renderUniqueProductImage(
   productId: string,
   spec: ProductMediaSpec,
-  isAlt: boolean
+  slot: number
 ): Promise<Buffer | null> {
-  const cacheKey = `${productId}:${isAlt ? 'alt' : 'main'}:v2`;
+  if (!Number.isInteger(slot) || slot < 0 || slot >= PRODUCT_IMAGE_SLOTS) return null;
+  const slotKey = SLOT_KEYS[slot];
+  const cacheKey = `${productId}:${slotKey}:v2`;
   const cached = renderedCache.get(cacheKey);
   if (cached) {
     renderedCache.delete(cacheKey);
@@ -163,29 +204,49 @@ export async function renderUniqueProductImage(
     return cached;
   }
 
-  const primaryFile = isAlt ? spec.secondaryFile : spec.primaryFile;
-  const primaryFocus = isAlt ? spec.secondaryFocus : spec.primaryFocus;
-  const secondaryFile = isAlt ? spec.primaryFile : spec.secondaryFile;
-  const secondaryFocus = isAlt ? spec.primaryFocus : spec.secondaryFocus;
+  // Slots 1 and 3 lead with the secondary photo; the others lead with the primary.
+  const swapSources = slot === 1 || slot === 3;
+  const isAlt = slot === 1;
+  const primaryFile = swapSources ? spec.secondaryFile : spec.primaryFile;
+  const primaryFocus = swapSources ? spec.secondaryFocus : spec.primaryFocus;
+  const secondaryFile = swapSources ? spec.primaryFile : spec.secondaryFile;
+  const secondaryFocus = swapSources ? spec.primaryFocus : spec.secondaryFocus;
 
   const primaryInfo = await getSourceInfo(primaryFile);
   if (!primaryInfo) return null;
   const secondaryInfo = (await getSourceInfo(secondaryFile)) || primaryInfo;
 
-  const hash = crypto
-    .createHash('sha256')
-    .update(`${productId}:${spec.index}:${isAlt ? 'alt' : 'main'}:v2`)
-    .digest();
+  const hash = slotHash(productId, spec.index, slot);
 
   const rZoom = hash[0] / 255;
-  const rPanX = hash[1] / 255;
+  let rPanX = hash[1] / 255;
   const rPanY = hash[2] / 255;
   const rBright = hash[3] / 255;
   const rSat = hash[4] / 255;
   const rHue = hash[5] / 255;
   const rFlip = hash[6];
-  const layoutIndex = (spec.index + (isAlt ? 2 : 0) + (hash[7] % 3)) % 6;
-  const backdropColor = STUDIO_BACKDROPS[(spec.index + hash[8]) % STUDIO_BACKDROPS.length];
+
+  let layoutIndex: number;
+  if (slot <= 1) {
+    layoutIndex = baseLayoutIndex(spec, hash, isAlt);
+  } else if (slot === 2) {
+    // Macro detail: full-bleed and zoomed in further than any other slot.
+    layoutIndex = 0;
+  } else {
+    // Pick a layout the main/alt renders did not use, so every gallery image looks different.
+    const used = new Set([
+      baseLayoutIndex(spec, slotHash(productId, spec.index, 0), false),
+      baseLayoutIndex(spec, slotHash(productId, spec.index, 1), true),
+      0, // slot 2 is always full-bleed
+    ]);
+    const free = [1, 2, 3, 4, 5].filter((l) => !used.has(l));
+    const pick = free.length > 0 ? free : [1, 2, 3, 4, 5];
+    // Both slots seed from slot 3's hash byte so their offsets (0 and 1) never collide.
+    const seed = slotHash(productId, spec.index, 3)[7];
+    layoutIndex = pick[(seed + (slot - 3)) % pick.length];
+    if (slot === 4) rPanX = 1 - rPanX;
+  }
+  const backdropColor = STUDIO_BACKDROPS[(spec.index + hash[8] + (slot > 1 ? slot : 0)) % STUDIO_BACKDROPS.length];
   const isDarkBackdrop = backdropColor === '#22252A';
 
   const doFlip = spec.allowFlip && (rFlip % 2 === 1) !== isAlt;
@@ -203,7 +264,7 @@ export async function renderUniqueProductImage(
       focus: primaryFocus,
       width: TARGET_WIDTH,
       height: TARGET_HEIGHT,
-      zoomScale: 0.58 + rZoom * 0.30,
+      zoomScale: slot === 2 ? 0.34 + rZoom * 0.14 : 0.58 + rZoom * 0.30,
       panX: rPanX,
       panY: rPanY,
       flip: doFlip,

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import app from './server/app.ts';
 import { PRODUCT_MEDIA_SPECS } from './server/catalog.ts';
-import { renderUniqueProductImage } from './server/imageRenderer.ts';
+import { parseProductImageFilename, renderUniqueProductImage } from './server/imageRenderer.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -18,15 +18,15 @@ async function startServer() {
   // This route only answers when a file is missing there.
   app.get('/media/images/product/:filename', async (req, res, next) => {
     const safeName = path.basename(req.params.filename);
-    const match = /^([a-z0-9-]+?)(-alt)?(?:-v\d+)?\.jpg$/i.exec(safeName);
-    if (!match) return next();
+    const parsed = parseProductImageFilename(safeName);
+    if (!parsed) return next();
     if (fs.existsSync(path.resolve(process.cwd(), 'public/media/images/product', safeName))) return next();
 
-    const spec = PRODUCT_MEDIA_SPECS.get(match[1]);
+    const spec = PRODUCT_MEDIA_SPECS.get(parsed.productId);
     if (!spec) return next();
 
     try {
-      const buf = await renderUniqueProductImage(match[1], spec, Boolean(match[2]));
+      const buf = await renderUniqueProductImage(parsed.productId, spec, parsed.slot);
       if (!buf) return next();
       res.setHeader('Content-Type', 'image/jpeg');
       res.setHeader('Access-Control-Allow-Origin', '*');

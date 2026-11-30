@@ -7,6 +7,7 @@ import type {
   StoreTemplate,
 } from '../src/shared/types.ts';
 import type { FocalBox, ProductMediaSpec } from './imageRenderer.ts';
+import { PRODUCT_IMAGE_SLOTS, productImageFilename } from './imageRenderer.ts';
 import { getCatalogSummaryFrom } from '../src/shared/catalogQuery.ts';
 
 const FILE_FASHION_APPAREL = 'demo_fashion_apparel_1795857725011.jpg';
@@ -721,7 +722,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
       'Pack of 12',
       'Pack of 24',
       'Gift Set',
-      'Family Edition',
+      'Family Set',
       'Couple Set',
       'Travel Pack',
       'Black Border',
@@ -832,7 +833,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Name: 'Base',
         option2Values: ['Motorized Spin', 'LED Warm Light'],
         prefixes: ['Custom', 'Motorized', 'LED Warm-Light', 'Personalized', 'Crystal'],
-        editions: ['4x4" Desk Edition', '5x5" Deluxe', 'Anniversary Gift', 'Tabletop Display'],
+        editions: ['4x4" Desk Size', '5x5" Deluxe', 'Anniversary Gift', 'Tabletop Display'],
         primaryFile: FILE_PRINT_MUG_CUBE,
         primaryFocus: { x: 0.34, y: 0.36, w: 0.32, h: 0.50 },
         secondaryFile: FILE_PRINT_MUG_CUBE,
@@ -878,7 +879,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Name: 'Material',
         option2Values: ['Natural Oak', 'Walnut Stain'],
         prefixes: ['Personalized', 'Natural Wood', 'Custom', 'Walnut Stain', 'Living Room'],
-        editions: ['Up to 15 Letters', 'Up to 30 Letters', 'Family Name Set', 'Gift Edition'],
+        editions: ['Up to 15 Letters', 'Up to 30 Letters', 'Family Name Set', 'Gift Set'],
         primaryFile: FILE_PRINT_TILES,
         primaryFocus: { x: 0.56, y: 0.12, w: 0.34, h: 0.54 },
         secondaryFile: FILE_PRINT_TILES,
@@ -893,7 +894,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Name: 'Color',
         option2Values: ['Clear Frost', 'Pastel Coral'],
         prefixes: ['Custom', 'Personalized', 'Waterproof', 'Clear Acrylic', 'Durable'],
-        editions: ['Single Tag', '3-Pack Sibling Set', 'Backpack & Bottle Edition'],
+        editions: ['Single Tag', '3-Pack Sibling Set', 'Backpack & Bottle Set'],
         primaryFile: FILE_PRINT_LABELS,
         primaryFocus: { x: 0.22, y: 0.26, w: 0.54, h: 0.44 },
         secondaryFile: FILE_PRINT_LABELS,
@@ -923,7 +924,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Name: 'Fabric',
         option2Values: ['Soft Velvet', 'Cotton Linen'],
         prefixes: ['Custom', 'Soft Velvet', 'Personalized', 'Cotton Linen', 'Cozy'],
-        editions: ['16x16" Cushion', '18x18" Cushion', 'Sofa Gift Edition'],
+        editions: ['16x16" Cushion', '18x18" Cushion', 'Sofa Gift Set'],
         primaryFile: FILE_PRINT_OVERVIEW,
         primaryFocus: { x: 0.45, y: 0.25, w: 0.50, h: 0.65 },
         secondaryFile: FILE_HOME_CANDLE,
@@ -1005,12 +1006,12 @@ const COLLECTION_METADATA: Omit<DemoCollection, 'productCount'>[] = [
 ];
 
 const SERIES_NAMES = [
-  'Edition I',
+  'First Run',
   'Studio Series',
   'Archive Cut',
   'Atelier No. 2',
   'Core Line',
-  'Gallery Edition',
+  'Gallery Line',
   'Craft Reserve',
   'Heritage Issue',
   'Modernist',
@@ -1073,6 +1074,7 @@ function generateCatalog(): {
 } {
   const products: DemoProduct[] = [];
   PRODUCT_MEDIA_SPECS.clear();
+  const usedTitles = new Set<string>();
   let globalIndex = 1;
 
   for (const bp of BLUEPRINTS) {
@@ -1086,13 +1088,23 @@ function generateCatalog(): {
       const material = bp.materials[i % bp.materials.length];
 
       const numSuffix = Math.floor(i / (bp.nouns.length * prefixPool.length)) + 1;
-      const variantLabel =
-        bp.category === 'Digital Print'
-          ? ` (${series}${numSuffix > 1 ? ` · Design ${numSuffix}` : ''})`
-          : numSuffix > 1
-            ? ` ${series} ${numSuffix}`
-            : ` — ${series}`;
-      const title = `${adj} ${nounSpec.name}${variantLabel}`;
+      const baseTitle = `${adj} ${nounSpec.name}`;
+      let title: string;
+      if (bp.category === 'Digital Print') {
+        // Pack size / format is real product information here, so it stays in the title.
+        let design = numSuffix;
+        title = `${baseTitle} (${series}${design > 1 ? ` · Design ${design}` : ''})`;
+        while (usedTitles.has(title)) title = `${baseTitle} (${series} · Design ${++design})`;
+      } else if (!usedTitles.has(baseTitle)) {
+        // First product with this name gets the clean title.
+        title = baseTitle;
+      } else {
+        // Repeats are told apart by a series name, then a number if that is taken too.
+        title = `${baseTitle} — ${series}`;
+        for (let n = 2; usedTitles.has(title); n++) title = `${baseTitle} — ${series} ${n}`;
+      }
+      usedTitles.add(baseTitle);
+      usedTitles.add(title);
       const idNum = String(globalIndex).padStart(4, '0');
       const id = `demo-${bp.skuPrefix.toLowerCase()}-${idNum}`;
       const sku = `DD-${bp.skuPrefix}-${idNum}`;
@@ -1127,10 +1139,10 @@ function generateCatalog(): {
         allowFlip: nounSpec.allowFlip ?? bp.allowFlip ?? false,
         index: globalIndex,
       });
-      const imagePaths = [
-        `/media/images/product/${id}-v2.jpg`,
-        `/media/images/product/${id}-alt-v2.jpg`,
-      ];
+      const imagePaths = Array.from(
+        { length: PRODUCT_IMAGE_SLOTS },
+        (_, slot) => `/media/images/product/${productImageFilename(id, slot)}`
+      );
 
       let description =
         `Crafted by ${vendor}, the ${title} features ${material} with clean finishing and durable everyday quality. ` +

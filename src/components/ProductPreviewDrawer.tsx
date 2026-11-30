@@ -61,7 +61,8 @@ export function ProductPreviewDrawer({
               <div
                 key={i}
                 className={`rounded-lg overflow-hidden border border-[#E1E3E5] bg-[#F7F8F9] aspect-[4/3] ${
-                  product.imagePaths.length === 1 ? 'col-span-2' : ''
+                  // Hero image spans the row when the count is odd (1 or 5), then the rest fill a 2-col grid.
+                  i === 0 && product.imagePaths.length % 2 === 1 ? 'col-span-2' : ''
                 }`}
               >
                 <img

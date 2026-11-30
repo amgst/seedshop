@@ -8,7 +8,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CATALOG, PRODUCT_MEDIA_SPECS } from '../server/catalog.ts';
-import { renderUniqueProductImage } from '../server/imageRenderer.ts';
+import {
+  PRODUCT_IMAGE_SLOTS,
+  productImageFilename,
+  renderUniqueProductImage,
+} from '../server/imageRenderer.ts';
 
 const root = process.cwd();
 const srcDir = path.join(root, 'src/assets/images');
@@ -26,21 +30,29 @@ for (const file of fs.readdirSync(srcDir)) {
   baseCount++;
 }
 
-// Per-product renders: <id>-v2.jpg and <id>-alt-v2.jpg (matches catalog imagePaths).
+// Per-product renders: <id>-v2.jpg, <id>-alt-v2.jpg, <id>-3-v2.jpg .. <id>-5-v2.jpg
+// (matches catalog imagePaths). Pass --missing-only to keep files that already exist.
+const missingOnly = process.argv.includes('--missing-only');
 let rendered = 0;
+let skipped = 0;
 let missing = 0;
 for (const [id, spec] of PRODUCT_MEDIA_SPECS) {
-  for (const isAlt of [false, true]) {
-    const buf = await renderUniqueProductImage(id, spec, isAlt);
-    if (!buf) {
-      missing++;
-      console.warn(`No base image for ${id}${isAlt ? ' (alt)' : ''}`);
+  for (let slot = 0; slot < PRODUCT_IMAGE_SLOTS; slot++) {
+    const outPath = path.join(productDir, productImageFilename(id, slot));
+    if (missingOnly && fs.existsSync(outPath)) {
+      skipped++;
       continue;
     }
-    fs.writeFileSync(path.join(productDir, `${id}${isAlt ? '-alt' : ''}-v2.jpg`), buf);
+    const buf = await renderUniqueProductImage(id, spec, slot);
+    if (!buf) {
+      missing++;
+      console.warn(`No base image for ${id} (slot ${slot + 1})`);
+      continue;
+    }
+    fs.writeFileSync(outPath, buf);
     rendered++;
   }
 }
 
-console.log(`Wrote public/catalog.json (${CATALOG.products.length} products). Copied ${baseCount} base images, rendered ${rendered} product images, ${missing} missing.`);
+console.log(`Wrote public/catalog.json (${CATALOG.products.length} products). Copied ${baseCount} base images, rendered ${rendered} product images (${skipped} kept), ${missing} missing.`);
 if (missing > 0) process.exit(1);
