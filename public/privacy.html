@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SeedShop Privacy Policy</title>
+  <meta name="description" content="How the SeedShop Shopify app accesses, uses and stores data.">
+  <style>
+    :root { --bg: #ffffff; --text: #202223; --muted: #616a75; --line: #e1e3e5; --link: #2c6ecb; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #1a1c1e; --text: #e3e5e7; --muted: #a3aab2; --line: #33373b; --link: #7fb0f0; }
+    }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 48px 16px 64px; }
+    h1 { font-size: 30px; line-height: 1.25; margin: 0 0 4px; }
+    h2 { font-size: 19px; margin: 36px 0 8px; padding-top: 20px; border-top: 1px solid var(--line); }
+    .updated { color: var(--muted); margin: 0 0 24px; }
+    a { color: var(--link); }
+    li { margin: 4px 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>SeedShop Privacy Policy</h1>
+  <p class="updated">Last updated: December 1, 2026</p>
+
+  <p>
+    SeedShop is a Shopify app made by Wbify. It imports demo products, images and collections into
+    a merchant's Shopify store, and can later remove the items it created. This policy explains what
+    data the app accesses, what it stores, and how that data is handled.
+  </p>
+
+  <h2>Information we access</h2>
+  <p>When you install SeedShop, Shopify grants the app permission to read and write products,
+    inventory and files in your store. The app uses this access only to:</p>
+  <ul>
+    <li>Create the demo products, variants, images and collections you choose to import.</li>
+    <li>Check whether an item already exists so imports don't create duplicates.</li>
+    <li>Delete products and collections that SeedShop created, when you ask it to.</li>
+    <li>Read your store's name and domain to show which store is connected.</li>
+  </ul>
+  <p>
+    <strong>SeedShop does not access customer or order data.</strong> It does not request permission
+    to read customers, orders or checkouts, and it never collects personal information about your
+    customers.
+  </p>
+
+  <h2>Information we store</h2>
+  <p><strong>Store connection.</strong> SeedShop does not keep your Shopify access token in a
+    database. The token is encrypted (AES-256-GCM) inside a signed session token that is held by
+    your browser session and sent with each request. Our servers decrypt it only to make the Shopify
+    API calls you trigger.</p>
+  <p><strong>Import history, without signing in.</strong> If you use SeedShop without signing in,
+    your import history is kept only in the open app and is not saved on our servers.</p>
+  <p><strong>Import history, with optional Google sign-in.</strong> If you choose “Sign in to Save
+    History”, we store the following in Google Firebase so your history is available across sessions:</p>
+  <ul>
+    <li>Your Google account name, email address and account ID (from Firebase Authentication).</li>
+    <li>Your connected store's domain, name, granted permissions and connection method.</li>
+    <li>A record of each import: the items imported, their Shopify resource IDs, status, and time.</li>
+  </ul>
+  <p>Sign-in is optional. Every import and cleanup feature works without it.</p>
+
+  <h2>How we use information</h2>
+  <p>
+    We use this information only to run SeedShop: to import and remove demo data in your store and
+    to show you your import history. We do not sell, rent or share your information for advertising,
+    and SeedShop contains no advertising or third-party tracking.
+  </p>
+
+  <h2>Service providers</h2>
+  <ul>
+    <li><a href="https://www.shopify.com/legal/privacy" target="_blank" rel="noreferrer">Shopify</a>, whose Admin API the app uses to work with your store.</li>
+    <li><a href="https://vercel.com/legal/privacy-policy" target="_blank" rel="noreferrer">Vercel</a>, which hosts the app and processes requests.</li>
+    <li><a href="https://firebase.google.com/support/privacy" target="_blank" rel="noreferrer">Google Firebase</a>, which provides the optional sign-in and stores saved import history.</li>
+  </ul>
+
+  <h2>Data retention and deletion</h2>
+  <ul>
+    <li>When you uninstall SeedShop, Shopify revokes the app's access token, so the app can no longer
+      access your store. Since the token is not stored in a database, there is nothing further to delete.</li>
+    <li>Products and collections that SeedShop imported are normal Shopify items and stay in your store
+      after uninstalling. You can remove them first with “Reset All Demo Data” on the Import History page.</li>
+    <li>If you signed in, your saved import history is kept until you ask us to delete it. Contact us and
+      we will delete your account record, store record and import history within 30 days.</li>
+    <li>SeedShop responds to Shopify's mandatory privacy webhooks. Because the app stores no customer
+      data, there is no customer data to return or redact.</li>
+  </ul>
+
+  <h2>Security</h2>
+  <p>
+    All traffic uses HTTPS. Access tokens are encrypted, session tokens are signed so they cannot be
+    altered, and stored history is protected by database rules that let each signed-in user read only
+    their own records. Only Wbify administrators can access stored records for support.
+  </p>
+
+  <h2>Your rights</h2>
+  <p>
+    Depending on where you live, you may have the right to access, correct or delete your personal
+    information, or to object to how it is processed. To use any of these rights, contact us as
+    described below.
+  </p>
+
+  <h2>Changes to this policy</h2>
+  <p>
+    We may update this policy when the app changes. The date at the top shows the latest version.
+  </p>
+
+  <h2>Contact</h2>
+  <p>
+    For questions about this policy or your data, use the support contact on SeedShop's Shopify App
+    Store listing.
+  </p>
+</main>
+</body>
+</html>

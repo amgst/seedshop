@@ -1,0 +1,6 @@
+name = "seedshop"
+roles = ["frontend", "backend"]
+webhooks_path = "/api/webhooks/shopify"
+
+[commands]
+dev = "npm run dev"

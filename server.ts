@@ -52,6 +52,7 @@ async function startServer() {
     }
     app.use(
       express.static(distDir, {
+        extensions: ['html'],
         setHeaders: (res, filePath) => {
           if (filePath.includes(`${path.sep}media${path.sep}`)) {
             res.setHeader('Access-Control-Allow-Origin', '*');

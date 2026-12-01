@@ -10,6 +10,7 @@
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/privacy", "destination": "/privacy.html" },
     { "source": "/((?!api/|media/|assets/).*)", "destination": "/index.html" }
   ],
   "headers": [
