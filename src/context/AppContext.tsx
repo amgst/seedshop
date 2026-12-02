@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   collection,
@@ -87,6 +87,8 @@ interface AppContextValue {
 
   importJobs: StoredImportJob[];
   importedResources: StoredImportedResource[];
+  /** Catalog ids of products that SeedShop has imported and that are still in the store. */
+  importedProductIds: Set<string>;
   customProducts: DemoProduct[];
   addCustomProduct: (input: {
     title: string;
@@ -135,6 +137,27 @@ function tsToMs(val: unknown): number {
   return Date.now();
 }
 
+/** Numeric Shopify id, so a GID and a plain id for the same item compare equal. */
+function resourceKey(idOrGid: string): string {
+  return idOrGid.split('/').pop() || idOrGid;
+}
+
+/**
+ * Adds the SeedShop items found in the store to the recorded history. Recorded rows win
+ * (they know about failures and removals); the store fills in everything this tab or
+ * account never saw, such as imports from before a reload.
+ */
+function mergeWithStoreResources(
+  recorded: StoredImportedResource[],
+  store: StoredImportedResource[] | null
+): StoredImportedResource[] {
+  if (!store) return recorded;
+  const recordedKeys = new Set(recorded.map((r) => resourceKey(r.shopifyResourceId)));
+  const extra = store.filter((r) => !recordedKeys.has(resourceKey(r.shopifyResourceId)));
+  if (extra.length === 0) return recorded;
+  return [...recorded, ...extra].sort((a, b) => b.createdAtMs - a.createdAtMs);
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -153,6 +176,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [firestoreResources, setFirestoreResources] = useState<StoredImportedResource[]>([]);
   const [localJobs, setLocalJobs] = useState<StoredImportJob[]>([]);
   const [localResources, setLocalResources] = useState<StoredImportedResource[]>([]);
+  // SeedShop items read back from the connected store (null until loaded).
+  const [storeResources, setStoreResources] = useState<StoredImportedResource[] | null>(null);
   const [customProducts, setCustomProducts] = useState<DemoProduct[]>([]);
 
   const [activeJob, setActiveJob] = useState<ImportJobProgress | null>(null);
@@ -520,6 +545,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setShopifyStore(null);
   }, [apiFetch]);
 
+  // Loads what SeedShop has created in the store straight from Shopify, so Import
+  // History doesn't depend on this tab's memory or on signing in.
+  const refreshStoreResources = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/shopify/imported-resources');
+      const data = (await res.json().catch(() => ({}))) as {
+        resources?: Array<{
+          resourceType: 'product' | 'collection';
+          shopifyGid: string;
+          title: string;
+          demoKey: string;
+          category: string;
+          templateName?: string;
+          createdAt: string;
+        }>;
+        error?: string;
+      };
+      if (!res.ok || !data.resources) throw new Error(data.error || `Request failed (${res.status})`);
+      setStoreResources(
+        data.resources.map((r) => ({
+          id: `shop_${resourceKey(r.shopifyGid)}`,
+          ownerId: 'shopify',
+          shopDomain: '',
+          resourceType: r.resourceType,
+          demoKey: r.demoKey,
+          shopifyResourceId: r.shopifyGid,
+          title: r.title,
+          category: r.category,
+          templateName: r.templateName,
+          status: 'imported' as const,
+          createdAtMs: Date.parse(r.createdAt) || 0,
+        }))
+      );
+    } catch (err) {
+      console.error('Failed to load SeedShop items from Shopify:', err);
+    }
+  }, [apiFetch]);
+
+  const connectedShop = shopifyStore?.shopDomain;
+  useEffect(() => {
+    setStoreResources(null);
+    if (connectedShop) void refreshStoreResources();
+  }, [connectedShop, refreshStoreResources]);
+
   const persistCompletedJob = useCallback(
     async (job: ImportJobProgress) => {
       if (recordedJobsRef.current.has(job.jobId)) return;
@@ -768,12 +837,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   : 'failed',
           });
           void persistCompletedJob(job);
+          void refreshStoreResources();
         } finally {
           importRunningRef.current = false;
         }
       })();
     },
-    [shopifyStore, apiFetch, mediaBaseUrl, persistCompletedJob]
+    [shopifyStore, apiFetch, mediaBaseUrl, persistCompletedJob, refreshStoreResources]
   );
 
   const startProductImport = useCallback(
@@ -838,6 +908,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .filter((r) => r.status === 'deleted' || r.status === 'not_found')
           .map((r) => r.shopifyResourceId)
       );
+      const deletedKeys = new Set([...deletedIds].map(resourceKey));
+
+      setStoreResources((prev) =>
+        prev ? prev.filter((item) => !deletedKeys.has(resourceKey(item.shopifyResourceId))) : prev
+      );
 
       if (!user || !user.emailVerified) {
         setLocalResources((prev) =>
@@ -849,7 +924,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         );
       } else {
         for (const item of resources) {
-          if (deletedIds.has(item.shopifyResourceId)) {
+          if (deletedIds.has(item.shopifyResourceId) && !item.id.startsWith('shop_')) {
             try {
               await updateDoc(doc(db, 'importedResources', item.id), {
                 status: 'removed',
@@ -921,7 +996,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const importJobs = user ? firestoreJobs : localJobs;
-  const importedResources = user ? firestoreResources : localResources;
+  const importedResources = useMemo(
+    () => mergeWithStoreResources(user ? firestoreResources : localResources, storeResources),
+    [user, firestoreResources, localResources, storeResources]
+  );
+  const importedProductIds = useMemo(
+    () =>
+      new Set(
+        importedResources
+          .filter((r) => r.resourceType === 'product' && r.status === 'imported' && r.demoKey)
+          .map((r) => r.demoKey)
+      ),
+    [importedResources]
+  );
 
   return (
     <AppContext.Provider
@@ -942,6 +1029,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setMediaBaseUrl,
         importJobs,
         importedResources,
+        importedProductIds,
         customProducts,
         addCustomProduct,
         activeJob,

@@ -20,7 +20,10 @@ import {
 } from './embedded.ts';
 import {
   addProductsToShopifyCollection,
+  checkSeedShopOwnership,
   createOrGetShopifyCollection,
+  listSeedShopCollections,
+  listSeedShopProducts,
   deleteShopifyCollection,
   deleteShopifyProduct,
   importProductToShopify,
@@ -659,6 +662,34 @@ export function createApp(): express.Express {
     }
   });
 
+  // What SeedShop has created in the connected store, read from Shopify itself
+  // (products tagged demodata-app, collections with SeedShop's marker), so the
+  // Import History survives reloads and devices without any saved state.
+  app.get('/api/shopify/imported-resources', async (req, res) => {
+    const session = requireShopifySession(req, res);
+    if (!session) return;
+    try {
+      const [products, collections] = await Promise.all([
+        listSeedShopProducts(session.shopDomain, session.accessToken),
+        listSeedShopCollections(session.shopDomain, session.accessToken, CATALOG.collections),
+      ]);
+      const templateNames = new Map(CATALOG.templates.map((t) => [t.id, t.name]));
+      const productCategories = new Map(CATALOG.products.map((p) => [p.id, p.category]));
+      const collectionCategories = new Map(CATALOG.collections.map((c) => [c.id, c.category]));
+      const resources = [...collections, ...products].map((item) => ({
+        ...item,
+        category:
+          (item.resourceType === 'product'
+            ? productCategories.get(item.demoKey)
+            : collectionCategories.get(item.demoKey)) || '',
+        templateName: item.templateId ? templateNames.get(item.templateId) : undefined,
+      }));
+      return res.json({ resources });
+    } catch (err) {
+      return res.status(502).json({ error: errorMessage(err) || 'Failed to load SeedShop items from Shopify.' });
+    }
+  });
+
   app.post('/api/shopify/cleanup', async (req, res) => {
     const session = requireShopifySession(req, res);
     if (!session) return;
@@ -672,6 +703,24 @@ export function createApp(): express.Express {
     for (const item of resources) {
       if (!item || !item.shopifyResourceId || !item.resourceType) continue;
       try {
+        // Never delete anything SeedShop didn't create, whatever the browser asked for.
+        const ownership = await checkSeedShopOwnership(
+          session.shopDomain,
+          session.accessToken,
+          item.resourceType,
+          item.shopifyResourceId
+        );
+        if (ownership !== 'owned') {
+          results.push({
+            resourceType: item.resourceType,
+            shopifyResourceId: item.shopifyResourceId,
+            title: item.title,
+            ...(ownership === 'missing'
+              ? { status: 'not_found' as const }
+              : { status: 'failed' as const, errorMessage: 'Not created by SeedShop, so it was left unchanged.' }),
+          });
+          continue;
+        }
         const outcome =
           item.resourceType === 'collection'
             ? await deleteShopifyCollection(session.shopDomain, session.accessToken, item.shopifyResourceId)

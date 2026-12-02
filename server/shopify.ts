@@ -199,6 +199,154 @@ export async function verifyShopifyStoreConnection(
   };
 }
 
+/** Every product SeedShop creates carries this tag. */
+export const SEEDSHOP_PRODUCT_TAG = 'demodata-app';
+/** Collections SeedShop creates carry this app-owned metafield (set to true). */
+const SEEDSHOP_COLLECTION_MARKER = { namespace: '$app', key: 'created' };
+
+function toGid(type: 'Product' | 'Collection', idOrGid: string): string {
+  return idOrGid.startsWith('gid://') ? idOrGid : `gid://shopify/${type}/${idOrGid}`;
+}
+
+export interface SeedShopStoreItem {
+  resourceType: 'product' | 'collection';
+  shopifyGid: string;
+  title: string;
+  /** Catalog id (products: from the demodata-id tag; collections: matched by handle). */
+  demoKey: string;
+  templateId?: string;
+  createdAt: string;
+}
+
+const MAX_LISTED_PRODUCTS = 2500;
+
+/** Lists the products in the store that SeedShop created (tagged demodata-app). */
+export async function listSeedShopProducts(shopDomain: string, accessToken: string): Promise<SeedShopStoreItem[]> {
+  const query = `
+    query ListSeedShopProducts($cursor: String, $searchQuery: String!) {
+      products(first: 250, after: $cursor, query: $searchQuery) {
+        nodes { id title tags createdAt }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  `;
+  const items: SeedShopStoreItem[] = [];
+  type ProductPage = {
+    products: {
+      nodes: Array<{ id: string; title: string; tags: string[]; createdAt: string }>;
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+    };
+  };
+  let cursor: string | null = null;
+  do {
+    const page: { data: ProductPage } = await shopifyGraphQL<ProductPage>(shopDomain, accessToken, query, {
+      cursor,
+      searchQuery: `tag:'${SEEDSHOP_PRODUCT_TAG}'`,
+    });
+    const data = page.data;
+    for (const node of data.products.nodes) {
+      if (!node.tags.includes(SEEDSHOP_PRODUCT_TAG)) continue;
+      const tagValue = (prefix: string) =>
+        node.tags.find((t) => t.startsWith(prefix))?.slice(prefix.length) || undefined;
+      items.push({
+        resourceType: 'product',
+        shopifyGid: node.id,
+        title: node.title,
+        demoKey: tagValue('demodata-id:') || '',
+        templateId: tagValue('demodata-template:'),
+        createdAt: node.createdAt,
+      });
+    }
+    cursor = data.products.pageInfo.hasNextPage ? data.products.pageInfo.endCursor : null;
+  } while (cursor && items.length < MAX_LISTED_PRODUCTS);
+  return items;
+}
+
+/**
+ * Lists the catalog collections in the store that SeedShop created. Collections have
+ * no tags, so this looks up the catalog handles and keeps those with SeedShop's marker.
+ */
+export async function listSeedShopCollections(
+  shopDomain: string,
+  accessToken: string,
+  catalogCollections: Array<{ id: string; slug: string; templateId?: string }>
+): Promise<SeedShopStoreItem[]> {
+  const query = `
+    query ListSeedShopCollections($searchQuery: String!) {
+      collections(first: 50, query: $searchQuery) {
+        nodes {
+          id
+          title
+          handle
+          updatedAt
+          marker: metafield(namespace: "${SEEDSHOP_COLLECTION_MARKER.namespace}", key: "${SEEDSHOP_COLLECTION_MARKER.key}") { value }
+        }
+      }
+    }
+  `;
+  const bySlug = new Map(catalogCollections.map((c) => [c.slug, c]));
+  const items: SeedShopStoreItem[] = [];
+  const slugs = [...bySlug.keys()];
+  for (let i = 0; i < slugs.length; i += 25) {
+    const searchQuery = slugs
+      .slice(i, i + 25)
+      .map((slug) => `handle:'${slug}'`)
+      .join(' OR ');
+    const { data } = await shopifyGraphQL<{
+      collections: {
+        nodes: Array<{ id: string; title: string; handle: string; updatedAt: string; marker: { value: string } | null }>;
+      };
+    }>(shopDomain, accessToken, query, { searchQuery });
+    for (const node of data.collections.nodes) {
+      const source = bySlug.get(node.handle);
+      if (!source || node.marker?.value !== 'true') continue;
+      items.push({
+        resourceType: 'collection',
+        shopifyGid: node.id,
+        title: node.title,
+        demoKey: source.id,
+        templateId: source.templateId,
+        createdAt: node.updatedAt,
+      });
+    }
+  }
+  return items;
+}
+
+/**
+ * Checks that a product or collection was created by SeedShop before it is deleted.
+ * Returns 'missing' when it no longer exists.
+ */
+export async function checkSeedShopOwnership(
+  shopDomain: string,
+  accessToken: string,
+  resourceType: 'product' | 'collection',
+  idOrGid: string
+): Promise<'owned' | 'not_owned' | 'missing'> {
+  if (resourceType === 'product') {
+    const { data } = await shopifyGraphQL<{ product: { tags: string[] } | null }>(
+      shopDomain,
+      accessToken,
+      `query CheckSeedShopProduct($id: ID!) { product(id: $id) { tags } }`,
+      { id: toGid('Product', idOrGid) }
+    );
+    if (!data.product) return 'missing';
+    return data.product.tags.includes(SEEDSHOP_PRODUCT_TAG) ? 'owned' : 'not_owned';
+  }
+  const { data } = await shopifyGraphQL<{ collection: { marker: { value: string } | null } | null }>(
+    shopDomain,
+    accessToken,
+    `query CheckSeedShopCollection($id: ID!) {
+      collection(id: $id) {
+        marker: metafield(namespace: "${SEEDSHOP_COLLECTION_MARKER.namespace}", key: "${SEEDSHOP_COLLECTION_MARKER.key}") { value }
+      }
+    }`,
+    { id: toGid('Collection', idOrGid) }
+  );
+  if (!data.collection) return 'missing';
+  return data.collection.marker?.value === 'true' ? 'owned' : 'not_owned';
+}
+
 export async function findExistingProductByDemoId(
   shopDomain: string,
   accessToken: string,
@@ -519,6 +667,8 @@ export async function createOrGetShopifyCollection(params: {
       handle: collection.slug,
       descriptionHtml: `<p>${escapeHtml(collection.description)}</p>`,
       image: imageInput,
+      // App-owned marker, so SeedShop can later find (and safely delete) only its own collections.
+      metafields: [{ ...SEEDSHOP_COLLECTION_MARKER, type: 'boolean', value: 'true' }],
     },
   });
 

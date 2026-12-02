@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Loader2,
   X,
+  CheckCircle2,
 } from 'lucide-react';
 import { CATEGORIES, type CategoryName, type DemoProduct } from '../shared/types.ts';
 import { useApp } from '../context/AppContext.tsx';
@@ -32,7 +33,7 @@ export function ProductLibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialCat = searchParams.get('category') || 'All';
 
-  const { customProducts, addCustomProduct, startProductImport, user } = useApp();
+  const { customProducts, addCustomProduct, startProductImport, user, importedProductIds } = useApp();
 
   const [category, setCategory] = useState<string>(initialCat);
   const [productType, setProductType] = useState<string>('All');
@@ -138,7 +139,9 @@ export function ProductLibraryPage() {
   const selectPageItems = () => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      for (const item of visibleItems) next.add(item.id);
+      for (const item of visibleItems) {
+        if (!importedProductIds.has(item.id)) next.add(item.id);
+      }
       return next;
     });
   };
@@ -156,9 +159,9 @@ export function ProductLibraryPage() {
       const res = await catalogFetch(`/api/catalog/products?${params.toString()}`);
       if (res.ok) {
         const json = (await res.json()) as { ids: string[] };
-        const next = new Set(json.ids);
+        const next = new Set(json.ids.filter((id) => !importedProductIds.has(id)));
         for (const cp of customProducts) {
-          if (category === 'All' || cp.category === category) next.add(cp.id);
+          if ((category === 'All' || cp.category === category) && !importedProductIds.has(cp.id)) next.add(cp.id);
         }
         setSelectedIds(next);
       }
@@ -176,6 +179,7 @@ export function ProductLibraryPage() {
       const builtInIds: string[] = [];
       const customSelected: DemoProduct[] = [];
       for (const id of selectedIds) {
+        if (importedProductIds.has(id)) continue;
         const cp = customSet.get(id);
         if (cp) customSelected.push(cp);
         else builtInIds.push(id);
@@ -367,13 +371,22 @@ export function ProductLibraryPage() {
             <span className="font-mono-nums text-[#616A75]">
               {data ? `${data.total + (page === 1 ? customProducts.length : 0)} products` : 'Loading...'}
             </span>
+            {importedProductIds.size > 0 && (
+              <>
+                <span className="text-[#C9CCCF]" aria-hidden="true">&middot;</span>
+                <span className="inline-flex items-center gap-1 text-[#0C5132]">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {importedProductIds.size} in your store
+                </span>
+              </>
+            )}
             <span className="text-[#C9CCCF]" aria-hidden="true">&middot;</span>
             <button
               type="button"
               onClick={selectPageItems}
               className="font-medium text-[#005BD3] hover:underline whitespace-nowrap"
             >
-              Select page ({visibleItems.length})
+              Select page ({visibleItems.filter((i) => !importedProductIds.has(i.id)).length})
             </button>
             <span className="text-[#C9CCCF]" aria-hidden="true">&middot;</span>
             <button
@@ -445,6 +458,7 @@ export function ProductLibraryPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {visibleItems.map((item) => {
             const isSelected = selectedIds.has(item.id);
+            const inStore = importedProductIds.has(item.id);
             return (
               <div
                 key={item.id}
@@ -459,6 +473,12 @@ export function ProductLibraryPage() {
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
+                  {inStore ? (
+                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#F1F8F5] border border-[#AEE9D1] text-[11px] font-semibold text-[#0C5132] shadow-sm">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      In your store
+                    </span>
+                  ) : (
                   <button
                     type="button"
                     onClick={() => toggleSelect(item.id)}
@@ -471,6 +491,7 @@ export function ProductLibraryPage() {
                       <Square className="w-4 h-4 text-[#616A75]" />
                     )}
                   </button>
+                  )}
                 </div>
 
                 <div className="p-4 flex-1 flex flex-col justify-between gap-3">
@@ -499,6 +520,12 @@ export function ProductLibraryPage() {
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
+                      {inStore ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#DCDFE3] bg-[#F7F8F9] text-xs font-medium text-[#616A75] whitespace-nowrap">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#008060]" />
+                          Imported
+                        </span>
+                      ) : (
                       <button
                         type="button"
                         disabled={importingBusy}
@@ -507,6 +534,7 @@ export function ProductLibraryPage() {
                       >
                         Import
                       </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -531,13 +559,18 @@ export function ProductLibraryPage() {
             <tbody className="divide-y divide-[#E1E3E5]">
               {visibleItems.map((item) => {
                 const isSelected = selectedIds.has(item.id);
+                const inStore = importedProductIds.has(item.id);
                 return (
                   <tr key={item.id} className="hover:bg-[#F7F8F9]">
                     <td className="px-4 py-2.5">
+                      {inStore ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#008060]" aria-label="In your store" />
+                      ) : (
                       <button
                         type="button"
                         onClick={() => toggleSelect(item.id)}
                         className="text-[#616A75]"
+                        aria-label={isSelected ? 'Deselect product' : 'Select product'}
                       >
                         {isSelected ? (
                           <CheckSquare className="w-4 h-4 text-[#008060]" />
@@ -545,6 +578,7 @@ export function ProductLibraryPage() {
                           <Square className="w-4 h-4" />
                         )}
                       </button>
+                      )}
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-3">
@@ -555,7 +589,14 @@ export function ProductLibraryPage() {
                           className="w-9 h-9 rounded-md object-cover border border-[#E1E3E5] shrink-0"
                         />
                         <div>
-                          <p className="font-medium text-[#1A1C1E]">{item.title}</p>
+                          <p className="font-medium text-[#1A1C1E]">
+                            {item.title}
+                            {inStore && (
+                              <span className="ml-2 align-middle inline-flex px-1.5 py-0.5 rounded bg-[#F1F8F5] border border-[#AEE9D1] text-[10px] font-semibold text-[#0C5132]">
+                                In your store
+                              </span>
+                            )}
+                          </p>
                           <p className="text-[11px] text-[#616A75]">{item.vendor}</p>
                         </div>
                       </div>
@@ -580,6 +621,11 @@ export function ProductLibraryPage() {
                       >
                         Preview
                       </button>
+                      {inStore ? (
+                        <span className="inline-flex px-2.5 py-1 rounded border border-[#DCDFE3] bg-[#F7F8F9] font-medium text-[#616A75]">
+                          Imported
+                        </span>
+                      ) : (
                       <button
                         type="button"
                         disabled={importingBusy}
@@ -588,6 +634,7 @@ export function ProductLibraryPage() {
                       >
                         Import
                       </button>
+                      )}
                     </td>
                   </tr>
                 );

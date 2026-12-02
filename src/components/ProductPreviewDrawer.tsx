@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, UploadCloud, Loader2, Tag, Layers, Package } from 'lucide-react';
+import { X, UploadCloud, Loader2, Tag, Layers, Package, CheckCircle2 } from 'lucide-react';
 import type { DemoProduct } from '../shared/types.ts';
 import { useApp } from '../context/AppContext.tsx';
 
@@ -10,11 +10,12 @@ export function ProductPreviewDrawer({
   product: DemoProduct | null;
   onClose: () => void;
 }) {
-  const { startProductImport } = useApp();
+  const { startProductImport, importedProductIds } = useApp();
   const [importing, setImporting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   if (!product) return null;
+  const alreadyImported = importedProductIds.has(product.id);
 
   const handleImportOne = async () => {
     setErr(null);
@@ -178,6 +179,12 @@ export function ProductPreviewDrawer({
           >
             Close
           </button>
+          {alreadyImported ? (
+            <span className="inline-flex items-center gap-2 px-5 py-2 rounded-lg border border-[#AEE9D1] bg-[#F1F8F5] text-xs font-semibold text-[#0C5132] whitespace-nowrap">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Already in your store
+            </span>
+          ) : (
           <button
             type="button"
             disabled={importing}
@@ -191,6 +198,7 @@ export function ProductPreviewDrawer({
             )}
             Import Product to Shopify
           </button>
+          )}
         </div>
       </div>
     </div>
