@@ -99,8 +99,15 @@ export async function shopifyGraphQL<T>(
     });
 
     if (response.status === 401 || response.status === 403) {
+      const detail = (await response.text().catch(() => '')).slice(0, 500);
+      const requestId = response.headers.get('x-request-id') || 'n/a';
+      console.error(
+        `Shopify ${response.status} on ${shopDomain} (request ${requestId}): ${detail}`
+      );
       throw new Error(
-        `Shopify authentication failed (${response.status}). Check your store permissions and access token.`
+        `Shopify authentication failed (${response.status}). Check your store permissions and access token.` +
+          (detail ? ` Shopify said: ${detail}` : '') +
+          ` (request ${requestId})`
       );
     }
 
