@@ -103,16 +103,17 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Free Model Banner */}
+      {/* Welcome banner. Keep pricing out of this copy: it appears in App Store screenshots,
+          and Shopify doesn't allow pricing in listing images. */}
       <div className="bg-white border border-[#BBE5D6] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
           <CheckCircle2 className="w-5 h-5 text-[#008060] shrink-0 mt-0.5" />
           <div>
             <p className="text-sm font-semibold text-[#1A1C1E]">
-              SeedShop is 100% free. No subscription or billing required.
+              Fill your store with realistic demo products in a few clicks.
             </p>
             <p className="text-xs text-[#616A75] mt-0.5">
-              Fill your Shopify store with demo products in a few clicks — zero import limits, zero external signup.
+              Import single products, collections or a complete store template, and remove everything SeedShop added in one step.
             </p>
           </div>
         </div>
