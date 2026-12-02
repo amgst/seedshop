@@ -52,27 +52,77 @@ export function verifyShopifyIdToken(token: string): { shopDomain: string } | nu
   }
 }
 
-/** Exchanges a verified session token for an offline Admin API access token. */
-export async function exchangeIdTokenForOfflineToken(
+/**
+ * An expiring offline Admin API token. Shopify no longer accepts non-expiring
+ * offline tokens, so every grant asks for `expiring=1`: the access token lives
+ * about an hour and the refresh token (which rotates on each use) about 90 days.
+ * Docs: https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens/offline-access-tokens
+ */
+export interface OfflineToken {
+  accessToken: string;
+  scope: string;
+  /** Epoch ms when the access token expires. */
+  expiresAt?: number;
+  refreshToken?: string;
+}
+
+async function requestAccessToken(
   shopDomain: string,
-  idToken: string
-): Promise<{ accessToken: string; scope: string }> {
+  params: Record<string, string>,
+  label: string
+): Promise<OfflineToken> {
   const res = await fetch(`https://${shopDomain}/admin/oauth/access_token`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      client_id: process.env.SHOPIFY_API_KEY,
-      client_secret: process.env.SHOPIFY_API_SECRET,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: new URLSearchParams({
+      client_id: process.env.SHOPIFY_API_KEY || '',
+      client_secret: process.env.SHOPIFY_API_SECRET || '',
+      ...params,
+    }).toString(),
+  });
+  if (!res.ok) {
+    throw new Error(`Shopify ${label} failed (${res.status}): ${await res.text()}`);
+  }
+  const json = (await res.json()) as {
+    access_token?: string;
+    scope?: string;
+    expires_in?: number;
+    refresh_token?: string;
+  };
+  if (!json.access_token) throw new Error(`Shopify ${label} returned no access token.`);
+  return {
+    accessToken: json.access_token,
+    scope: json.scope || '',
+    expiresAt: typeof json.expires_in === 'number' ? Date.now() + json.expires_in * 1000 : undefined,
+    refreshToken: json.refresh_token || undefined,
+  };
+}
+
+/** Exchanges a verified App Bridge session token for an expiring offline access token. */
+export function exchangeIdTokenForOfflineToken(shopDomain: string, idToken: string): Promise<OfflineToken> {
+  return requestAccessToken(
+    shopDomain,
+    {
       grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
       subject_token: idToken,
       subject_token_type: 'urn:ietf:params:oauth:token-type:id_token',
       requested_token_type: 'urn:shopify:params:oauth:token-type:offline-access-token',
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`Shopify token exchange failed (${res.status}): ${await res.text()}`);
-  }
-  const json = (await res.json()) as { access_token?: string; scope?: string };
-  if (!json.access_token) throw new Error('Shopify token exchange returned no access token.');
-  return { accessToken: json.access_token, scope: json.scope || '' };
+      expiring: '1',
+    },
+    'token exchange'
+  );
+}
+
+/** Exchanges an OAuth authorization code for an expiring offline access token. */
+export function exchangeAuthCodeForOfflineToken(shopDomain: string, code: string): Promise<OfflineToken> {
+  return requestAccessToken(shopDomain, { code, expiring: '1' }, 'OAuth code exchange');
+}
+
+/** Trades a refresh token for a new access token and a new (rotated) refresh token. */
+export function refreshOfflineToken(shopDomain: string, refreshToken: string): Promise<OfflineToken> {
+  return requestAccessToken(
+    shopDomain,
+    { grant_type: 'refresh_token', refresh_token: refreshToken },
+    'token refresh'
+  );
 }

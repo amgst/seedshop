@@ -141,6 +141,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [shopifyStore, setShopifyStore] = useState<ShopifyStoreConnection | null>(null);
   const [shopifySessionToken, setShopifySessionToken] = useState<string | null>(null);
+  const sessionTokenRef = useRef<string | null>(null);
+  sessionTokenRef.current = shopifySessionToken;
   const [shopifyConfig, setShopifyConfig] = useState<ShopifyServerConfig | null>(null);
   const [shopifyLoading, setShopifyLoading] = useState(true);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
@@ -160,19 +162,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const apiFetch = useCallback(
     async (url: string, init?: RequestInit): Promise<Response> => {
       const headers = new Headers(init?.headers || {});
-      if (shopifySessionToken) {
-        headers.set('Authorization', `Bearer ${shopifySessionToken}`);
+      // Read the ref, not the state: long imports keep calling an apiFetch captured
+      // before the server renewed the session.
+      const sessionToken = sessionTokenRef.current;
+      if (sessionToken) {
+        headers.set('Authorization', `Bearer ${sessionToken}`);
       }
       if (init?.body && !headers.has('Content-Type')) {
         headers.set('Content-Type', 'application/json');
       }
-      return fetch(url, {
+      const res = await fetch(url, {
         ...init,
         headers,
         credentials: 'include',
       });
+      // The server renews expiring Shopify access tokens and returns the new session here.
+      const renewed = res.headers.get('X-SeedShop-Session');
+      if (renewed && sessionTokenRef.current) {
+        sessionTokenRef.current = renewed;
+        setShopifySessionToken(renewed);
+      }
+      return res;
     },
-    [shopifySessionToken]
+    []
   );
 
   // Persist connected Shopify store metadata to Firestore (never access token)

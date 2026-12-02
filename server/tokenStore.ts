@@ -77,6 +77,15 @@ export interface ShopSession {
   shopDomain: string;
   meta: ShopifyStoreConnection;
   accessToken: string;
+  /** Epoch ms when the access token expires (expiring offline tokens only). */
+  accessTokenExpiresAt?: number;
+  refreshToken?: string;
+}
+
+/** Optional expiry details carried with an expiring offline access token. */
+export interface AccessTokenRefresh {
+  expiresAt?: number;
+  refreshToken?: string;
 }
 
 interface SessionPayload {
@@ -84,15 +93,23 @@ interface SessionPayload {
   meta: ShopifyStoreConnection;
   token: string; // encrypted access token
   exp: number;
+  atExp?: number; // access token expiry (epoch ms)
+  rt?: string; // encrypted refresh token
 }
 
 /** Seals the store details and access token into a session token for the browser. */
-export function signSessionToken(meta: ShopifyStoreConnection, accessToken: string): string {
+export function signSessionToken(
+  meta: ShopifyStoreConnection,
+  accessToken: string,
+  refresh: AccessTokenRefresh = {}
+): string {
   const payload: SessionPayload = {
     v: 2,
     meta,
     token: encrypt(accessToken),
     exp: Date.now() + SESSION_TTL_MS,
+    ...(refresh.expiresAt ? { atExp: refresh.expiresAt } : {}),
+    ...(refresh.refreshToken ? { rt: encrypt(refresh.refreshToken) } : {}),
   };
   return signedEncode(payload);
 }
@@ -104,7 +121,14 @@ export function verifySessionToken(token: string): ShopSession | null {
   if (!parsed.exp || Date.now() > parsed.exp) return null;
   const accessToken = decrypt(parsed.token);
   if (!accessToken) return null;
-  return { shopDomain: parsed.meta.shopDomain, meta: parsed.meta, accessToken };
+  const refreshToken = parsed.rt ? decrypt(parsed.rt) || undefined : undefined;
+  return {
+    shopDomain: parsed.meta.shopDomain,
+    meta: parsed.meta,
+    accessToken,
+    accessTokenExpiresAt: parsed.atExp,
+    refreshToken,
+  };
 }
 
 export function signOAuthState(shopDomain: string): string {

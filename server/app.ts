@@ -12,7 +12,12 @@ import 'dotenv/config';
 import express from 'express';
 import { CATALOG, getCatalogSummary } from './catalog.ts';
 import { getTemplateDetailFrom, queryCatalogProducts } from '../src/shared/catalogQuery.ts';
-import { exchangeIdTokenForOfflineToken, verifyShopifyIdToken } from './embedded.ts';
+import {
+  exchangeAuthCodeForOfflineToken,
+  exchangeIdTokenForOfflineToken,
+  refreshOfflineToken,
+  verifyShopifyIdToken,
+} from './embedded.ts';
 import {
   addProductsToShopifyCollection,
   createOrGetShopifyCollection,
@@ -40,6 +45,9 @@ import type {
 } from '../src/shared/types.ts';
 
 const COOKIE_NAME = 'demodata_shopify_session';
+// Response header that carries a renewed SeedShop session after a token refresh.
+const SESSION_REFRESH_HEADER = 'X-SeedShop-Session';
+const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const DEFAULT_SCOPES = 'read_products,write_products,read_inventory,write_inventory,read_files,write_files';
 const API_VERSION = '2025-01';
 
@@ -223,6 +231,25 @@ export function createApp(): express.Express {
 
   app.use(express.json({ limit: '2mb' }));
 
+  // Expiring offline tokens last about an hour. Shortly before the access token in a
+  // session expires, trade its refresh token for a new one, let this request carry the
+  // fresh session, and hand that session back to the browser (header + cookie).
+  app.use('/api/shopify', async (req, res, next) => {
+    const session = extractSession(req);
+    if (!session?.refreshToken || !session.accessTokenExpiresAt) return next();
+    if (session.accessTokenExpiresAt - Date.now() > TOKEN_REFRESH_MARGIN_MS) return next();
+    try {
+      const fresh = await refreshOfflineToken(session.shopDomain, session.refreshToken);
+      const sessionToken = signSessionToken(session.meta, fresh.accessToken, fresh);
+      req.headers.authorization = `Bearer ${sessionToken}`;
+      res.setHeader(SESSION_REFRESH_HEADER, sessionToken);
+      setSessionCookie(res, sessionToken);
+    } catch (err) {
+      console.error(`Shopify token refresh failed for ${session.shopDomain}:`, err);
+    }
+    return next();
+  });
+
   // ---------------------------------------------------------
   // Shopify auth & connection
   // ---------------------------------------------------------
@@ -277,33 +304,20 @@ export function createApp(): express.Express {
         return res.status(403).send('Invalid or expired OAuth state parameter.');
       }
 
-      const clientId = process.env.SHOPIFY_API_KEY || '';
       const clientSecret = process.env.SHOPIFY_API_SECRET || '';
       if (!verifyShopifyHmac(req.query as Record<string, unknown>, clientSecret)) {
         return res.status(403).send('Invalid Shopify OAuth HMAC signature.');
       }
 
-      const tokenRes = await fetch(`https://${shopDomain}/admin/oauth/access_token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
-      });
-      if (!tokenRes.ok) {
-        return res.status(502).send(`Failed to exchange Shopify OAuth code: ${await tokenRes.text()}`);
+      let offline;
+      try {
+        offline = await exchangeAuthCodeForOfflineToken(shopDomain, code);
+      } catch (err) {
+        return res.status(502).send(`Failed to exchange Shopify OAuth code: ${errorMessage(err)}`);
       }
 
-      const tokenJson = (await tokenRes.json()) as { access_token?: string; scope?: string };
-      if (!tokenJson.access_token) {
-        return res.status(502).send('Shopify did not return an access token.');
-      }
-
-      const storeMeta = await verifyShopifyStoreConnection(
-        shopDomain,
-        tokenJson.access_token,
-        'oauth',
-        tokenJson.scope || ''
-      );
-      const sessionToken = signSessionToken(storeMeta, tokenJson.access_token);
+      const storeMeta = await verifyShopifyStoreConnection(shopDomain, offline.accessToken, 'oauth', offline.scope);
+      const sessionToken = signSessionToken(storeMeta, offline.accessToken, offline);
       setSessionCookie(res, sessionToken);
 
       // Escape "<" so store names can never close the script tag.
@@ -377,9 +391,14 @@ export function createApp(): express.Express {
     }
 
     try {
-      const { accessToken, scope } = await exchangeIdTokenForOfflineToken(verified.shopDomain, idToken);
-      const storeMeta = await verifyShopifyStoreConnection(verified.shopDomain, accessToken, 'oauth', scope);
-      const sessionToken = signSessionToken(storeMeta, accessToken);
+      const offline = await exchangeIdTokenForOfflineToken(verified.shopDomain, idToken);
+      const storeMeta = await verifyShopifyStoreConnection(
+        verified.shopDomain,
+        offline.accessToken,
+        'oauth',
+        offline.scope
+      );
+      const sessionToken = signSessionToken(storeMeta, offline.accessToken, offline);
       setSessionCookie(res, sessionToken);
       return res.json({ connected: true, store: storeMeta, sessionToken });
     } catch (err) {
