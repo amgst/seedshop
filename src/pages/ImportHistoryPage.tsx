@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Trash2,
   CheckCircle2,
@@ -14,8 +14,17 @@ import { useApp, type StoredImportedResource } from '../context/AppContext.tsx';
 import type { CleanupResultItem } from '../shared/types.ts';
 
 export function ImportHistoryPage() {
-  const { importedResources, importJobs, cleanupResources, shopifyStore, setConnectModalOpen } =
-    useApp();
+  const {
+    importedResources,
+    importJobs,
+    cleanupResources,
+    shopifyStore,
+    setConnectModalOpen,
+    refreshImportedResources,
+  } = useApp();
+  useEffect(() => {
+    refreshImportedResources();
+  }, [refreshImportedResources]);
 
   const [tab, setTab] = useState<'resources' | 'jobs'>('resources');
   const [typeFilter, setTypeFilter] = useState<'all' | 'product' | 'collection'>('all');

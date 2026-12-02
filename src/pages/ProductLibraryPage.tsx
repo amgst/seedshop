@@ -33,7 +33,10 @@ export function ProductLibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialCat = searchParams.get('category') || 'All';
 
-  const { customProducts, addCustomProduct, startProductImport, user, importedProductIds } = useApp();
+  const { customProducts, addCustomProduct, startProductImport, user, importedProductIds, refreshImportedResources } = useApp();
+  useEffect(() => {
+    refreshImportedResources();
+  }, [refreshImportedResources]);
 
   const [category, setCategory] = useState<string>(initialCat);
   const [productType, setProductType] = useState<string>('All');

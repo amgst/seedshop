@@ -89,6 +89,8 @@ interface AppContextValue {
   importedResources: StoredImportedResource[];
   /** Catalog ids of products that SeedShop has imported and that are still in the store. */
   importedProductIds: Set<string>;
+  /** Re-reads SeedShop's items from the store (skipped if it ran in the last few seconds). */
+  refreshImportedResources: () => void;
   customProducts: DemoProduct[];
   addCustomProduct: (input: {
     title: string;
@@ -142,21 +144,37 @@ function resourceKey(idOrGid: string): string {
   return idOrGid.split('/').pop() || idOrGid;
 }
 
+// Shopify's product search can take a little while to include brand-new items, so a
+// just-imported item missing from the store list is not yet treated as deleted.
+const STORE_SEARCH_GRACE_MS = 2 * 60 * 1000;
+
 /**
- * Adds the SeedShop items found in the store to the recorded history. Recorded rows win
- * (they know about failures and removals); the store fills in everything this tab or
- * account never saw, such as imports from before a reload.
+ * Combines the recorded history with what is actually in the store. The store decides
+ * whether an item still exists: recorded items that were deleted outside SeedShop (for
+ * example in Shopify admin) show as removed, and items this tab or account never saw,
+ * such as imports from before a reload, are added. Recorded rows keep failures.
  */
 function mergeWithStoreResources(
   recorded: StoredImportedResource[],
-  store: StoredImportedResource[] | null
+  store: StoredImportedResource[] | null,
+  storeLoadedAtMs: number
 ): StoredImportedResource[] {
   if (!store) return recorded;
+  const storeKeys = new Set(store.map((r) => resourceKey(r.shopifyResourceId)));
+  const reconciled = recorded.map((r) =>
+    r.status === 'imported' &&
+    !storeKeys.has(resourceKey(r.shopifyResourceId)) &&
+    storeLoadedAtMs - r.createdAtMs > STORE_SEARCH_GRACE_MS
+      ? { ...r, status: 'removed' as const }
+      : r
+  );
   const recordedKeys = new Set(recorded.map((r) => resourceKey(r.shopifyResourceId)));
   const extra = store.filter((r) => !recordedKeys.has(resourceKey(r.shopifyResourceId)));
-  if (extra.length === 0) return recorded;
-  return [...recorded, ...extra].sort((a, b) => b.createdAtMs - a.createdAtMs);
+  return [...reconciled, ...extra].sort((a, b) => b.createdAtMs - a.createdAtMs);
 }
+
+// Re-check the store when the merchant comes back to the app, at most this often.
+const STORE_REFRESH_MIN_INTERVAL_MS = 15 * 1000;
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -178,6 +196,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [localResources, setLocalResources] = useState<StoredImportedResource[]>([]);
   // SeedShop items read back from the connected store (null until loaded).
   const [storeResources, setStoreResources] = useState<StoredImportedResource[] | null>(null);
+  const [storeLoadedAtMs, setStoreLoadedAtMs] = useState(0);
+  const storeRefreshStartedRef = useRef(0);
   const [customProducts, setCustomProducts] = useState<DemoProduct[]>([]);
 
   const [activeJob, setActiveJob] = useState<ImportJobProgress | null>(null);
@@ -548,6 +568,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Loads what SeedShop has created in the store straight from Shopify, so Import
   // History doesn't depend on this tab's memory or on signing in.
   const refreshStoreResources = useCallback(async () => {
+    storeRefreshStartedRef.current = Date.now();
+    const startedAt = Date.now();
     try {
       const res = await apiFetch('/api/shopify/imported-resources');
       const data = (await res.json().catch(() => ({}))) as {
@@ -578,6 +600,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           createdAtMs: Date.parse(r.createdAt) || 0,
         }))
       );
+      setStoreLoadedAtMs(startedAt);
     } catch (err) {
       console.error('Failed to load SeedShop items from Shopify:', err);
     }
@@ -588,6 +611,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setStoreResources(null);
     if (connectedShop) void refreshStoreResources();
   }, [connectedShop, refreshStoreResources]);
+
+  const refreshImportedResources = useCallback(() => {
+    if (!connectedShop || importRunningRef.current) return;
+    if (Date.now() - storeRefreshStartedRef.current < STORE_REFRESH_MIN_INTERVAL_MS) return;
+    void refreshStoreResources();
+  }, [connectedShop, refreshStoreResources]);
+
+  // Coming back to the app (e.g. after deleting products in Shopify admin) re-reads the store.
+  useEffect(() => {
+    if (!connectedShop) return;
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') refreshImportedResources();
+    };
+    window.addEventListener('focus', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      window.removeEventListener('focus', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [connectedShop, refreshImportedResources]);
 
   const persistCompletedJob = useCallback(
     async (job: ImportJobProgress) => {
@@ -997,8 +1040,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const importJobs = user ? firestoreJobs : localJobs;
   const importedResources = useMemo(
-    () => mergeWithStoreResources(user ? firestoreResources : localResources, storeResources),
-    [user, firestoreResources, localResources, storeResources]
+    () => mergeWithStoreResources(user ? firestoreResources : localResources, storeResources, storeLoadedAtMs),
+    [user, firestoreResources, localResources, storeResources, storeLoadedAtMs]
   );
   const importedProductIds = useMemo(
     () =>
@@ -1030,6 +1073,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         importJobs,
         importedResources,
         importedProductIds,
+        refreshImportedResources,
         customProducts,
         addCustomProduct,
         activeJob,
