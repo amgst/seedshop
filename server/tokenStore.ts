@@ -119,9 +119,13 @@ export function verifySessionToken(token: string): ShopSession | null {
   const parsed = signedDecode<Partial<SessionPayload>>(token);
   if (!parsed || parsed.v !== 2 || !parsed.meta?.shopDomain || !parsed.token) return null;
   if (!parsed.exp || Date.now() > parsed.exp) return null;
+  // Sessions sealed before the switch to expiring offline tokens carry a non-expiring
+  // OAuth token, which Shopify now blocks. Drop them so the store reconnects.
+  if (parsed.meta.connectionMethod === 'oauth' && (!parsed.rt || !parsed.atExp)) return null;
   const accessToken = decrypt(parsed.token);
   if (!accessToken) return null;
   const refreshToken = parsed.rt ? decrypt(parsed.rt) || undefined : undefined;
+  if (parsed.meta.connectionMethod === 'oauth' && !refreshToken) return null;
   return {
     shopDomain: parsed.meta.shopDomain,
     meta: parsed.meta,

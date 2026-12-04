@@ -90,6 +90,11 @@ async function requestAccessToken(
     refresh_token?: string;
   };
   if (!json.access_token) throw new Error(`Shopify ${label} returned no access token.`);
+  // Every grant asks for an expiring token. A token without an expiry and refresh token
+  // is a deprecated non-expiring one that Shopify blocks, so never put it in a session.
+  if (typeof json.expires_in !== 'number' || !json.refresh_token) {
+    throw new Error(`Shopify ${label} returned a non-expiring offline token, which Shopify no longer accepts.`);
+  }
   return {
     accessToken: json.access_token,
     scope: json.scope || '',
