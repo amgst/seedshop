@@ -5,7 +5,8 @@ import type {
   ShopifyStoreConnection,
 } from '../src/shared/types.ts';
 
-export const SHOPIFY_API_VERSION = '2025-01';
+// Keep in step with [webhooks] api_version in shopify.app.toml.
+export const SHOPIFY_API_VERSION = '2026-10';
 const SHOP_DOMAIN_REGEX = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
 
 export function normalizeShopDomain(input: string): string {
@@ -173,7 +174,7 @@ export async function verifyShopifyStoreConnection(
         myshopifyDomain
         currencyCode
         plan {
-          displayName
+          publicDisplayName
         }
       }
     }
@@ -184,7 +185,7 @@ export async function verifyShopifyStoreConnection(
       name: string;
       myshopifyDomain: string;
       currencyCode: string;
-      plan?: { displayName?: string };
+      plan?: { publicDisplayName?: string };
     };
   }>(shopDomain, accessToken, query);
 
@@ -192,7 +193,7 @@ export async function verifyShopifyStoreConnection(
     shopDomain: data.shop.myshopifyDomain || shopDomain,
     shopName: data.shop.name,
     currencyCode: data.shop.currencyCode,
-    planName: data.shop.plan?.displayName,
+    planName: data.shop.plan?.publicDisplayName,
     scopes,
     connectionMethod,
     connectedAt: new Date().toISOString(),
@@ -434,7 +435,7 @@ export async function importProductToShopify(params: {
     };
   }
 
-  // 2. Create base product with productOptions (2025-01 API)
+  // 2. Create base product with productOptions
   const tags = [
     ...product.tags,
     'demodata-app',
@@ -564,13 +565,12 @@ export async function importProductToShopify(params: {
     }));
 
     const mediaMutation = `
-      mutation AttachProductMedia($productId: ID!, $media: [CreateMediaInput!]!) {
-        productCreateMedia(productId: $productId, media: $media) {
-          media {
+      mutation AttachProductMedia($product: ProductUpdateInput!, $media: [CreateMediaInput!]!) {
+        productUpdate(product: $product, media: $media) {
+          product {
             id
-            status
           }
-          mediaUserErrors {
+          userErrors {
             field
             message
           }
@@ -580,17 +580,17 @@ export async function importProductToShopify(params: {
 
     try {
       const mediaRes = await shopifyGraphQL<{
-        productCreateMedia: {
-          mediaUserErrors: Array<{ field?: string[]; message: string }>;
+        productUpdate: {
+          userErrors: Array<{ field?: string[]; message: string }>;
         };
       }>(shopDomain, accessToken, mediaMutation, {
-        productId: createdProduct.id,
+        product: { id: createdProduct.id },
         media: mediaInputs,
       });
       lastThrottle = mediaRes.throttleRemaining ?? lastThrottle;
-      if (mediaRes.data.productCreateMedia.mediaUserErrors.length > 0) {
+      if (mediaRes.data.productUpdate.userErrors.length > 0) {
         warnings.push(
-          `Media note: ${mediaRes.data.productCreateMedia.mediaUserErrors.map((e) => e.message).join('; ')}`
+          `Media note: ${mediaRes.data.productUpdate.userErrors.map((e) => e.message).join('; ')}`
         );
       }
     } catch (err) {

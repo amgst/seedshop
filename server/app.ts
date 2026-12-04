@@ -29,6 +29,7 @@ import {
   importProductToShopify,
   isValidShopDomain,
   normalizeShopDomain,
+  SHOPIFY_API_VERSION,
   verifyShopifyHmac,
   verifyShopifyStoreConnection,
   verifyShopifyWebhookHmac,
@@ -52,7 +53,6 @@ const COOKIE_NAME = 'demodata_shopify_session';
 const SESSION_REFRESH_HEADER = 'X-SeedShop-Session';
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const DEFAULT_SCOPES = 'read_products,write_products,read_inventory,write_inventory,read_files,write_files';
-const API_VERSION = '2025-01';
 
 // Each batch request must finish well inside the function time limit (60s).
 const MAX_PRODUCTS_PER_BATCH = 5;
@@ -260,7 +260,7 @@ export function createApp(): express.Express {
     const baseUrl = getAppBaseUrl(req);
     res.json({
       oauthConfigured: Boolean(process.env.SHOPIFY_API_KEY && process.env.SHOPIFY_API_SECRET),
-      apiVersion: API_VERSION,
+      apiVersion: SHOPIFY_API_VERSION,
       scopes: process.env.SHOPIFY_SCOPES || DEFAULT_SCOPES,
       callbackUrl: `${baseUrl}/api/shopify/auth/callback`,
       webhookUrl: `${baseUrl}/api/webhooks/shopify`,

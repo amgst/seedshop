@@ -72,7 +72,7 @@ export function SettingsPage() {
             <div className="flex justify-between gap-4">
               <span className="text-[#616A75]">Shopify Admin API Version</span>
               <span className="font-mono-nums text-[#1A1C1E]">
-                {shopifyConfig?.apiVersion || '2025-01'}
+                {shopifyConfig?.apiVersion || '—'}
               </span>
             </div>
             <div className="pt-3 border-t border-[#E1E3E5] flex items-center justify-end gap-2.5">

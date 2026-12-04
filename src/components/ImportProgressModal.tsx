@@ -89,7 +89,7 @@ export function ImportProgressModal() {
           <div className="border border-[#E1E3E5] rounded-lg divide-y divide-[#E1E3E5] max-h-64 overflow-y-auto">
             {activeJob.results.length === 0 ? (
               <div className="p-4 text-xs text-[#616A75] text-center">
-                Connecting to Shopify Admin GraphQL API (2025-01)...
+                Connecting to Shopify Admin GraphQL API...
               </div>
             ) : (
               activeJob.results
