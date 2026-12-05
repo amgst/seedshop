@@ -1,6 +1,89 @@
 import React, { useState } from 'react';
-import { Store, CheckCircle2, Globe, ShieldCheck, Unplug, Link2 } from 'lucide-react';
+import { Store, CheckCircle2, Globe, ShieldCheck, Unplug, Link2, BarChart3, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
+import { CoffeeCard } from '../components/CoffeeCard.tsx';
+import { useSeedShopStats, type SeedShopStats } from '../lib/useSeedShopStats.ts';
+
+function StatTile({ label, value, hint, tone }: { label: string; value: number; hint: string; tone: string }) {
+  return (
+    <div className="p-4 rounded-lg bg-[#F7F8F9] border border-[#E1E3E5]">
+      <p className="text-xs text-[#616A75]">{label}</p>
+      <p className={`text-2xl font-display font-bold font-mono-nums mt-1 ${tone}`}>{value.toLocaleString()}</p>
+      <p className="text-[11px] text-[#8C9196] mt-0.5">{hint}</p>
+    </div>
+  );
+}
+
+function ImportStatsSection({
+  stats,
+  loading,
+  error,
+  onReload,
+}: {
+  stats: SeedShopStats | null;
+  loading: boolean;
+  error: string | null;
+  onReload: () => void;
+}) {
+  return (
+    <section className="bg-white border border-[#E1E3E5] rounded-xl p-6 space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <BarChart3 className="w-5 h-5 text-[#1A1C1E] mt-0.5 shrink-0" />
+          <div>
+            <h3 className="text-sm font-semibold text-[#1A1C1E]">Import Statistics</h3>
+            <p className="text-xs text-[#616A75] mt-0.5">
+              Everything SeedShop has added to this store since it was installed, including items removed later.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onReload}
+          disabled={loading}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C9CCCF] bg-white text-xs font-medium text-[#1A1C1E] hover:bg-[#F1F2F4] disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
+
+      {error && !stats ? (
+        <p className="text-xs text-[#D72C0D]">Couldn&apos;t load statistics: {error}</p>
+      ) : !stats ? (
+        <p className="text-xs text-[#616A75]">Loading statistics…</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <StatTile
+              label="Total products imported"
+              value={stats.products.imported}
+              hint="All time, even if removed"
+              tone="text-[#1A1C1E]"
+            />
+            <StatTile
+              label="Total products removed"
+              value={stats.products.removed}
+              hint="Cleaned up here or deleted in Shopify"
+              tone="text-[#D72C0D]"
+            />
+            <StatTile
+              label="Live in store now"
+              value={stats.products.live}
+              hint="SeedShop products still in the store"
+              tone="text-[#008060]"
+            />
+          </div>
+          <p className="text-xs text-[#616A75]">
+            Collections: <span className="font-mono-nums text-[#1A1C1E]">{stats.collections.imported}</span> imported ·{' '}
+            <span className="font-mono-nums text-[#1A1C1E]">{stats.collections.removed}</span> removed ·{' '}
+            <span className="font-mono-nums text-[#1A1C1E]">{stats.collections.live}</span> live now
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
 
 export function SettingsPage() {
   const {
@@ -12,6 +95,7 @@ export function SettingsPage() {
     setMediaBaseUrl,
   } = useApp();
 
+  const { stats, loading: statsLoading, error: statsError, reload: reloadStats } = useSeedShopStats();
   const [cdnInput, setCdnInput] = useState(mediaBaseUrl);
   const [savedCdn, setSavedCdn] = useState(false);
 
@@ -109,6 +193,17 @@ export function SettingsPage() {
           </div>
         )}
       </section>
+
+      {shopifyStore && (
+        <ImportStatsSection
+          stats={stats}
+          loading={statsLoading}
+          error={statsError}
+          onReload={() => void reloadStats()}
+        />
+      )}
+
+      {shopifyStore && <CoffeeCard coffee={stats?.coffee} />}
 
       {/* Media CDN / R2 Storage URL */}
       <section className="bg-white border border-[#E1E3E5] rounded-xl p-6 space-y-4">

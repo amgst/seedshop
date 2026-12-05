@@ -83,6 +83,8 @@ interface AppContextValue {
   connectWithOAuth: (shopDomain: string) => Promise<void>;
   connectWithToken: (shopDomain: string, accessToken: string) => Promise<void>;
   disconnectStore: () => Promise<void>;
+  /** fetch() with the SeedShop session attached (for routes not wrapped here). */
+  apiFetch: (url: string, init?: RequestInit) => Promise<Response>;
 
   mediaBaseUrl: string;
   setMediaBaseUrl: (url: string) => void;
@@ -1087,6 +1089,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         connectWithOAuth,
         connectWithToken,
         disconnectStore,
+        apiFetch,
         mediaBaseUrl,
         setMediaBaseUrl,
         importJobs,

@@ -831,3 +831,205 @@ export async function deleteShopifyCollection(
   }
   return 'deleted';
 }
+
+// ---------------------------------------------------------
+// Lifetime import stats and "buy a coffee" support
+// ---------------------------------------------------------
+
+/** Lifetime counters, kept in an app-owned metafield on the app installation. */
+const SEEDSHOP_STATS = { namespace: '$app', key: 'stats' };
+/** Name of the one-time charge a merchant approves to buy SeedShop a coffee. */
+export const COFFEE_PURCHASE_NAME = 'Coffee for SeedShop';
+
+export interface LifetimeStats {
+  productsImported: number;
+  collectionsImported: number;
+}
+
+interface InstallationState {
+  installationId: string;
+  stats: LifetimeStats;
+  coffeesBought: number;
+  partnerDevelopment: boolean;
+}
+
+function parseStats(value: string | undefined | null): LifetimeStats {
+  try {
+    const raw = value ? (JSON.parse(value) as Partial<LifetimeStats>) : {};
+    const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+    return { productsImported: num(raw.productsImported), collectionsImported: num(raw.collectionsImported) };
+  } catch {
+    return { productsImported: 0, collectionsImported: 0 };
+  }
+}
+
+async function getInstallationState(shopDomain: string, accessToken: string): Promise<InstallationState> {
+  const query = `
+    query SeedShopInstallation {
+      shop { plan { partnerDevelopment } }
+      currentAppInstallation {
+        id
+        stats: metafield(namespace: "${SEEDSHOP_STATS.namespace}", key: "${SEEDSHOP_STATS.key}") { value }
+        oneTimePurchases(first: 100) { nodes { name status } }
+      }
+    }
+  `;
+  const { data } = await shopifyGraphQL<{
+    shop: { plan?: { partnerDevelopment?: boolean } };
+    currentAppInstallation: {
+      id: string;
+      stats: { value: string } | null;
+      oneTimePurchases: { nodes: Array<{ name: string; status: string }> };
+    };
+  }>(shopDomain, accessToken, query);
+  const install = data.currentAppInstallation;
+  return {
+    installationId: install.id,
+    stats: parseStats(install.stats?.value),
+    coffeesBought: install.oneTimePurchases.nodes.filter(
+      (p) => p.name === COFFEE_PURCHASE_NAME && p.status === 'ACTIVE'
+    ).length,
+    partnerDevelopment: Boolean(data.shop.plan?.partnerDevelopment),
+  };
+}
+
+async function saveStats(shopDomain: string, accessToken: string, installationId: string, stats: LifetimeStats) {
+  const mutation = `
+    mutation SaveSeedShopStats($metafields: [MetafieldsSetInput!]!) {
+      metafieldsSet(metafields: $metafields) { userErrors { field message } }
+    }
+  `;
+  const { data } = await shopifyGraphQL<{
+    metafieldsSet: { userErrors: Array<{ field?: string[]; message: string }> };
+  }>(shopDomain, accessToken, mutation, {
+    metafields: [
+      {
+        ownerId: installationId,
+        namespace: SEEDSHOP_STATS.namespace,
+        key: SEEDSHOP_STATS.key,
+        type: 'json',
+        value: JSON.stringify(stats),
+      },
+    ],
+  });
+  const errors = data.metafieldsSet.userErrors;
+  if (errors.length) throw new Error(errors.map((e) => e.message).join('; '));
+}
+
+/** Adds newly created products/collections to the lifetime counters. */
+export async function recordImportedCounts(
+  shopDomain: string,
+  accessToken: string,
+  added: Partial<LifetimeStats>
+): Promise<void> {
+  const products = added.productsImported || 0;
+  const collections = added.collectionsImported || 0;
+  if (products <= 0 && collections <= 0) return;
+  const state = await getInstallationState(shopDomain, accessToken);
+  await saveStats(shopDomain, accessToken, state.installationId, {
+    productsImported: state.stats.productsImported + products,
+    collectionsImported: state.stats.collectionsImported + collections,
+  });
+}
+
+async function countSeedShopProducts(shopDomain: string, accessToken: string): Promise<number> {
+  const { data } = await shopifyGraphQL<{ productsCount: { count: number } | null }>(
+    shopDomain,
+    accessToken,
+    `query CountSeedShopProducts($q: String!) { productsCount(query: $q) { count } }`,
+    { q: `tag:'${SEEDSHOP_PRODUCT_TAG}'` }
+  );
+  return data.productsCount?.count ?? 0;
+}
+
+export interface SeedShopStats {
+  products: { imported: number; removed: number; live: number };
+  collections: { imported: number; removed: number; live: number };
+  coffee: { bought: number; testMode: boolean };
+}
+
+/**
+ * Lifetime imported (from the stats metafield), live now (read from the store) and
+ * removed (the difference: cleanup in SeedShop and deletes in the Shopify admin alike).
+ */
+export async function getSeedShopStats(
+  shopDomain: string,
+  accessToken: string,
+  catalogCollections: Array<{ id: string; slug: string; templateId?: string }>
+): Promise<SeedShopStats> {
+  const [state, liveProducts, liveCollections] = await Promise.all([
+    getInstallationState(shopDomain, accessToken),
+    countSeedShopProducts(shopDomain, accessToken),
+    listSeedShopCollections(shopDomain, accessToken, catalogCollections).then((items) => items.length),
+  ]);
+
+  // Items imported before the counters existed are still in the store: never report
+  // fewer imported than are live, and save the corrected baseline.
+  const stats: LifetimeStats = {
+    productsImported: Math.max(state.stats.productsImported, liveProducts),
+    collectionsImported: Math.max(state.stats.collectionsImported, liveCollections),
+  };
+  if (
+    stats.productsImported !== state.stats.productsImported ||
+    stats.collectionsImported !== state.stats.collectionsImported
+  ) {
+    await saveStats(shopDomain, accessToken, state.installationId, stats).catch((err) =>
+      console.error('Failed to save SeedShop stats baseline:', err)
+    );
+  }
+
+  return {
+    products: {
+      imported: stats.productsImported,
+      live: liveProducts,
+      removed: stats.productsImported - liveProducts,
+    },
+    collections: {
+      imported: stats.collectionsImported,
+      live: liveCollections,
+      removed: stats.collectionsImported - liveCollections,
+    },
+    coffee: {
+      bought: state.coffeesBought,
+      testMode: state.partnerDevelopment || process.env.SHOPIFY_BILLING_TEST === 'true',
+    },
+  };
+}
+
+/**
+ * Creates the one-time "coffee" charge and returns the Shopify page where the merchant
+ * approves it. Development stores can only take test charges, which cost nothing.
+ */
+export async function createCoffeePurchase(
+  shopDomain: string,
+  accessToken: string,
+  amount: number,
+  returnUrl: string
+): Promise<string> {
+  const state = await getInstallationState(shopDomain, accessToken);
+  const test = state.partnerDevelopment || process.env.SHOPIFY_BILLING_TEST === 'true';
+  const mutation = `
+    mutation BuyCoffee($name: String!, $price: MoneyInput!, $returnUrl: URL!, $test: Boolean) {
+      appPurchaseOneTimeCreate(name: $name, price: $price, returnUrl: $returnUrl, test: $test) {
+        confirmationUrl
+        userErrors { field message }
+      }
+    }
+  `;
+  const { data } = await shopifyGraphQL<{
+    appPurchaseOneTimeCreate: {
+      confirmationUrl: string | null;
+      userErrors: Array<{ field?: string[]; message: string }>;
+    };
+  }>(shopDomain, accessToken, mutation, {
+    name: COFFEE_PURCHASE_NAME,
+    price: { amount: amount.toFixed(2), currencyCode: 'USD' },
+    returnUrl,
+    test,
+  });
+  const result = data.appPurchaseOneTimeCreate;
+  if (result.userErrors.length || !result.confirmationUrl) {
+    throw new Error(result.userErrors.map((e) => e.message).join('; ') || 'Shopify did not return a payment page.');
+  }
+  return result.confirmationUrl;
+}
