@@ -10,8 +10,85 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { useApp, type StoredImportedResource } from '../context/AppContext.tsx';
+import {
+  useApp,
+  type StoredImportJob,
+  type StoredImportedResource,
+} from '../context/AppContext.tsx';
 import type { CleanupResultItem } from '../shared/types.ts';
+
+/** One import run and the Shopify items it created. */
+interface ImportBatch {
+  key: string;
+  label: string;
+  shopDomain: string;
+  createdAtMs: number;
+  job?: StoredImportJob;
+  /** Items from before batches were recorded, grouped by template instead of by run. */
+  legacy: boolean;
+  /** Items this run created that are still in the store. */
+  active: StoredImportedResource[];
+  /** Items this run created that have since been removed. */
+  removedCount: number;
+}
+
+function jobLabel(job: StoredImportJob): string {
+  return job.templateName || `${job.jobType === 'single' ? 'Single product' : 'Bulk'} import (${job.totalCount})`;
+}
+
+/**
+ * Groups resources into the import runs that created them. Runs with a recorded job
+ * keep their job details; runs known only from the store (e.g. after a reload while
+ * signed out) are rebuilt from the batch id SeedShop stamps on each item. Items from
+ * before batch ids existed are grouped by template, so they can still go together.
+ */
+function buildBatches(
+  jobs: StoredImportJob[],
+  resources: StoredImportedResource[]
+): ImportBatch[] {
+  const batches = new Map<string, ImportBatch>();
+  for (const job of jobs) {
+    batches.set(job.id, {
+      key: job.id,
+      label: jobLabel(job),
+      shopDomain: job.shopDomain,
+      createdAtMs: job.createdAtMs,
+      job,
+      legacy: false,
+      active: [],
+      removedCount: 0,
+    });
+  }
+  for (const r of resources) {
+    if (r.status === 'failed') continue;
+    const key = r.batchId || `legacy:${r.templateName || 'individual'}`;
+    let batch = batches.get(key);
+    if (!batch) {
+      const legacy = !r.batchId;
+      batch = {
+        key,
+        label: legacy
+          ? r.templateName
+            ? `${r.templateName} (earlier import)`
+            : 'Individual products (earlier imports)'
+          : r.templateName || 'Product import',
+        shopDomain: r.shopDomain,
+        createdAtMs: r.createdAtMs,
+        legacy,
+        active: [],
+        removedCount: 0,
+      };
+      batches.set(key, batch);
+    }
+    if (!batch.job) {
+      batch.createdAtMs = Math.min(batch.createdAtMs || r.createdAtMs, r.createdAtMs);
+      batch.shopDomain = batch.shopDomain || r.shopDomain;
+    }
+    if (r.status === 'imported') batch.active.push(r);
+    else batch.removedCount += 1;
+  }
+  return [...batches.values()].sort((a, b) => b.createdAtMs - a.createdAtMs);
+}
 
 export function ImportHistoryPage() {
   const {
@@ -32,7 +109,8 @@ export function ImportHistoryPage() {
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  const [confirmMode, setConfirmMode] = useState<'selected' | 'all' | null>(null);
+  const [confirmMode, setConfirmMode] = useState<'selected' | 'all' | 'batch' | null>(null);
+  const [confirmBatchKey, setConfirmBatchKey] = useState<string | null>(null);
   const [confirmText, setConfirmText] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const [cleanupReport, setCleanupReport] = useState<CleanupResultItem[] | null>(null);
@@ -42,6 +120,13 @@ export function ImportHistoryPage() {
     () => importedResources.filter((r) => r.status === 'imported'),
     [importedResources]
   );
+
+  const batches = useMemo(
+    () => buildBatches(importJobs, importedResources),
+    [importJobs, importedResources]
+  );
+  const confirmBatch =
+    confirmMode === 'batch' ? batches.find((b) => b.key === confirmBatchKey) || null : null;
 
   const filteredResources = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -70,13 +155,14 @@ export function ImportHistoryPage() {
     });
   };
 
-  const openConfirmModal = (mode: 'selected' | 'all') => {
+  const openConfirmModal = (mode: 'selected' | 'all' | 'batch', batchKey: string | null = null) => {
     if (!shopifyStore) {
       setConnectModalOpen(true);
       return;
     }
     setError(null);
     setConfirmText('');
+    setConfirmBatchKey(batchKey);
     setConfirmMode(mode);
   };
 
@@ -85,7 +171,9 @@ export function ImportHistoryPage() {
     const targets =
       confirmMode === 'all'
         ? activeImported
-        : activeImported.filter((r) => selectedIds.has(r.id));
+        : confirmMode === 'batch'
+          ? confirmBatch?.active || []
+          : activeImported.filter((r) => selectedIds.has(r.id));
 
     if (targets.length === 0) {
       setConfirmMode(null);
@@ -114,7 +202,11 @@ export function ImportHistoryPage() {
   };
 
   const pendingDeleteCount =
-    confirmMode === 'all' ? activeImported.length : selectedIds.size;
+    confirmMode === 'all'
+      ? activeImported.length
+      : confirmMode === 'batch'
+        ? confirmBatch?.active.length || 0
+        : selectedIds.size;
 
   return (
     <div className="space-y-6">
@@ -192,7 +284,7 @@ export function ImportHistoryPage() {
             tab === 'jobs' ? 'bg-white text-[#1A1C1E] shadow-xs' : 'text-[#616A75]'
           }`}
         >
-          Import Jobs ({importJobs.length})
+          Import Batches ({batches.length})
         </button>
       </div>
 
@@ -324,9 +416,9 @@ export function ImportHistoryPage() {
         </div>
       ) : (
         <div className="bg-white border border-[#E1E3E5] rounded-xl overflow-x-auto">
-          {importJobs.length === 0 ? (
+          {batches.length === 0 ? (
             <div className="p-12 text-center">
-              <p className="text-sm font-semibold text-[#1A1C1E]">No import jobs yet</p>
+              <p className="text-sm font-semibold text-[#1A1C1E]">No import batches yet</p>
               <p className="text-xs text-[#616A75] mt-1">
                 Start an import from the Product Library or Store Templates.
               </p>
@@ -335,37 +427,62 @@ export function ImportHistoryPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F7F8F9] border-b border-[#E1E3E5] text-[#616A75]">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Job</th>
-                  <th className="px-4 py-3 font-medium">Store</th>
+                  <th className="px-4 py-3 font-medium">Batch</th>
                   <th className="px-4 py-3 font-medium">Date</th>
-                  <th className="px-4 py-3 font-medium text-right">Succeeded</th>
+                  <th className="px-4 py-3 font-medium text-right">Created</th>
+                  <th className="px-4 py-3 font-medium text-right">In Store</th>
                   <th className="px-4 py-3 font-medium text-right">Failed</th>
                   <th className="px-4 py-3 font-medium text-right">Status</th>
+                  <th className="px-4 py-3 font-medium text-right"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E1E3E5]">
-                {importJobs.map((job) => (
-                  <tr key={job.id}>
-                    <td className="px-4 py-3 font-medium text-[#1A1C1E]">
-                      {job.templateName || `${job.jobType.toUpperCase()} Import (${job.totalCount})`}
-                    </td>
-                    <td className="px-4 py-3 font-mono-nums text-[#616A75]">
-                      {job.shopDomain}
-                    </td>
-                    <td className="px-4 py-3 font-mono-nums text-[#616A75]">
-                      {new Date(job.createdAtMs).toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 font-mono-nums text-right text-[#008060] font-semibold">
-                      {job.successCount}
-                    </td>
-                    <td className="px-4 py-3 font-mono-nums text-right text-[#D72C0D]">
-                      {job.failedCount}
-                    </td>
-                    <td className="px-4 py-3 text-right capitalize font-medium text-[#1A1C1E]">
-                      {job.status.replace(/_/g, ' ')}
-                    </td>
-                  </tr>
-                ))}
+                {batches.map((batch) => {
+                  const createdCount = batch.active.length + batch.removedCount;
+                  return (
+                    <tr key={batch.key}>
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-[#1A1C1E]">{batch.label}</p>
+                        {batch.shopDomain && (
+                          <p className="text-[11px] text-[#616A75] font-mono-nums">
+                            {batch.shopDomain}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono-nums text-[#616A75]">
+                        {batch.createdAtMs ? new Date(batch.createdAtMs).toLocaleString() : '—'}
+                      </td>
+                      <td className="px-4 py-3 font-mono-nums text-right text-[#4A5056]">
+                        {batch.job ? batch.job.successCount : createdCount}
+                      </td>
+                      <td className="px-4 py-3 font-mono-nums text-right text-[#008060] font-semibold">
+                        {batch.active.length}
+                      </td>
+                      <td className="px-4 py-3 font-mono-nums text-right text-[#D72C0D]">
+                        {batch.job ? batch.job.failedCount : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right capitalize font-medium text-[#1A1C1E] whitespace-nowrap">
+                        {batch.active.length === 0 && createdCount > 0
+                          ? 'Removed'
+                          : batch.job
+                            ? batch.job.status.replace(/_/g, ' ')
+                            : 'Imported'}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {batch.active.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openConfirmModal('batch', batch.key)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D72C0D] bg-white text-[#D72C0D] text-xs font-semibold hover:bg-[#FFF4F4] whitespace-nowrap"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Remove Batch ({batch.active.length})
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -396,8 +513,19 @@ export function ImportHistoryPage() {
                   {pendingDeleteCount}
                 </strong>{' '}
                 Shopify products and collections created by SeedShop on{' '}
-                <span className="font-mono-nums">{shopifyStore?.shopDomain}</span>.
-                Products or collections created outside SeedShop will never be modified or deleted.
+                <span className="font-mono-nums">{shopifyStore?.shopDomain}</span>
+                {confirmBatch && (
+                  <>
+                    {' '}in the batch <strong className="text-[#1A1C1E]">{confirmBatch.label}</strong>
+                    {confirmBatch.createdAtMs > 0 && (
+                      <> imported {new Date(confirmBatch.createdAtMs).toLocaleString()}</>
+                    )}
+                  </>
+                )}
+                .{' '}
+                {confirmBatch
+                  ? 'Items from other batches, and anything created outside SeedShop, are left unchanged.'
+                  : 'Products or collections created outside SeedShop will never be modified or deleted.'}
               </p>
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-[#1A1C1E]">
@@ -421,7 +549,9 @@ export function ImportHistoryPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={cleaning || confirmText.trim() !== 'DELETE DEMO DATA'}
+                  disabled={
+                    cleaning || pendingDeleteCount === 0 || confirmText.trim() !== 'DELETE DEMO DATA'
+                  }
                   onClick={() => void handleConfirmCleanup()}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#D72C0D] text-white text-xs font-semibold hover:bg-[#B8220A] disabled:opacity-40"
                 >

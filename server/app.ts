@@ -21,6 +21,7 @@ import {
 import {
   addProductsToShopifyCollection,
   checkSeedShopOwnership,
+  sanitizeBatchId,
   createOrGetShopifyCollection,
   listSeedShopCollections,
   listSeedShopProducts,
@@ -548,6 +549,7 @@ export function createApp(): express.Express {
 
     const ids = stringArray(req.body?.collectionIds).slice(0, MAX_COLLECTIONS_PER_BATCH);
     const templateName = optionalString(req.body?.templateName);
+    const batchId = sanitizeBatchId(req.body?.batchId);
     const mediaBaseUrl = getMediaBaseUrl(req.body?.mediaBaseUrl, req);
     const results: ImportItemResult[] = [];
     const collectionGids: Record<string, string> = {};
@@ -562,6 +564,7 @@ export function createApp(): express.Express {
           accessToken: session.accessToken,
           collection: col,
           mediaBaseUrl,
+          batchId,
         });
         collectionGids[col.slug] = out.shopifyGid;
         throttleRemaining = out.throttleRemaining ?? throttleRemaining;
@@ -602,6 +605,7 @@ export function createApp(): express.Express {
     const products = [...builtIn, ...validCustomProducts(req.body?.customProducts)].slice(0, MAX_PRODUCTS_PER_BATCH);
     const templateTag = optionalString(req.body?.templateTag, 64);
     const templateName = optionalString(req.body?.templateName);
+    const batchId = sanitizeBatchId(req.body?.batchId);
     const mediaBaseUrl = getMediaBaseUrl(req.body?.mediaBaseUrl, req);
     const results: ImportItemResult[] = [];
     let throttleRemaining: number | undefined;
@@ -614,6 +618,7 @@ export function createApp(): express.Express {
           product,
           mediaBaseUrl,
           templateTag,
+          batchId,
         });
         throttleRemaining = out.throttleRemaining ?? throttleRemaining;
         results.push({

@@ -53,6 +53,8 @@ export interface StoredImportedResource {
   title: string;
   category?: string;
   templateName?: string;
+  /** The import run (job id) that created it; missing for items from before batches were recorded. */
+  batchId?: string;
   status: 'imported' | 'failed' | 'removed';
   errorMessage?: string;
   createdAtMs: number;
@@ -144,6 +146,11 @@ function resourceKey(idOrGid: string): string {
   return idOrGid.split('/').pop() || idOrGid;
 }
 
+/** Recorded resource ids are `res_<jobId>_<index>`, so the job that created one is in its id. */
+function batchIdFromRecordId(id: string): string | undefined {
+  return /^res_(.+)_\d+$/.exec(id)?.[1];
+}
+
 // Shopify's product search can take a little while to include brand-new items, so a
 // just-imported item missing from the store list is not yet treated as deleted.
 const STORE_SEARCH_GRACE_MS = 2 * 60 * 1000;
@@ -159,15 +166,22 @@ function mergeWithStoreResources(
   store: StoredImportedResource[] | null,
   storeLoadedAtMs: number
 ): StoredImportedResource[] {
-  if (!store) return recorded;
-  const storeKeys = new Set(store.map((r) => resourceKey(r.shopifyResourceId)));
-  const reconciled = recorded.map((r) =>
-    r.status === 'imported' &&
-    !storeKeys.has(resourceKey(r.shopifyResourceId)) &&
-    storeLoadedAtMs - r.createdAtMs > STORE_SEARCH_GRACE_MS
-      ? { ...r, status: 'removed' as const }
-      : r
+  const withBatch = recorded.map((r) =>
+    r.batchId ? r : { ...r, batchId: batchIdFromRecordId(r.id) }
   );
+  if (!store) return withBatch;
+  const storeByKey = new Map(store.map((r) => [resourceKey(r.shopifyResourceId), r]));
+  const reconciled = withBatch.map((r) => {
+    const inStore = storeByKey.get(resourceKey(r.shopifyResourceId));
+    if (
+      r.status === 'imported' &&
+      !inStore &&
+      storeLoadedAtMs - r.createdAtMs > STORE_SEARCH_GRACE_MS
+    ) {
+      return { ...r, status: 'removed' as const };
+    }
+    return inStore?.batchId && !r.batchId ? { ...r, batchId: inStore.batchId } : r;
+  });
   const recordedKeys = new Set(recorded.map((r) => resourceKey(r.shopifyResourceId)));
   const extra = store.filter((r) => !recordedKeys.has(resourceKey(r.shopifyResourceId)));
   return [...reconciled, ...extra].sort((a, b) => b.createdAtMs - a.createdAtMs);
@@ -580,6 +594,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           demoKey: string;
           category: string;
           templateName?: string;
+          batchId?: string;
           createdAt: string;
         }>;
         error?: string;
@@ -596,6 +611,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           title: r.title,
           category: r.category,
           templateName: r.templateName,
+          batchId: r.batchId,
           status: 'imported' as const,
           createdAtMs: Date.parse(r.createdAt) || 0,
         }))
@@ -664,6 +680,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           title: r.title.slice(0, 200),
           category: r.category.slice(0, 80),
           templateName: r.templateName ? r.templateName.slice(0, 120) : undefined,
+          batchId: job.jobId,
           status: r.status === 'imported' ? 'imported' : 'failed',
           errorMessage: r.errorMessage ? r.errorMessage.slice(0, 400) : undefined,
           createdAtMs: nowMs,
@@ -806,6 +823,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               }>('/api/shopify/import/collections-batch', {
                 collectionIds: batch.map((c) => c.id),
                 templateName: plan.templateName,
+                batchId: job.jobId,
                 mediaBaseUrl,
               });
               Object.assign(collectionGids, data.collectionGids);
@@ -840,6 +858,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                   customProducts: batch.flatMap((b) => (b.custom ? [b.custom] : [])),
                   templateTag: plan.templateTag,
                   templateName: plan.templateName,
+                  batchId: job.jobId,
                   mediaBaseUrl,
                 }
               );
