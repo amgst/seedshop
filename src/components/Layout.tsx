@@ -37,6 +37,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
   const {
+    isEmbedded,
     user,
     signInWithGoogle,
     signOutUser,
@@ -131,14 +132,24 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <p className="text-[11px] font-mono-nums text-[#616A75] truncate">
                   {shopifyStore.shopDomain}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => navigate('/settings')}
-                  className="w-full mt-1 text-left text-xs font-medium text-[#005BD3] hover:underline"
-                >
-                  Manage connection
-                </button>
+                {!isEmbedded && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings')}
+                    className="w-full mt-1 text-left text-xs font-medium text-[#005BD3] hover:underline"
+                  >
+                    Manage connection
+                  </button>
+                )}
               </div>
+            ) : isEmbedded ? (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full text-left text-xs font-medium text-[#005BD3] hover:underline"
+              >
+                Reload to reconnect
+              </button>
             ) : (
               <button
                 type="button"
@@ -151,8 +162,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
             )}
           </div>
 
-          {/* Account Sync */}
-          {user ? (
+          {/* Account Sync (standalone website only: no separate login inside the Shopify admin) */}
+          {isEmbedded ? null : user ? (
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[#1A1C1E] truncate">
@@ -227,7 +238,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="shrink-0">
-            {shopifyStore ? (
+            {shopifyStore || isEmbedded ? (
               <button
                 type="button"
                 onClick={() => navigate('/library')}

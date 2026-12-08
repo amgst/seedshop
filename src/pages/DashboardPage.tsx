@@ -60,7 +60,9 @@ const CATEGORY_CARDS: Array<{
 export function DashboardPage() {
   const navigate = useNavigate();
   const {
+    isEmbedded,
     shopifyStore,
+    shopifyLoading,
     setConnectModalOpen,
     importJobs,
     importedResources,
@@ -137,8 +139,30 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* Store Connection Prompt if Disconnected */}
-      {!shopifyStore && (
+      {/* Inside the Shopify admin the store connects automatically; only a failure needs a prompt. */}
+      {isEmbedded && !shopifyStore && !shopifyLoading && (
+        <div className="bg-white border border-[#E1E3E5] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Store className="w-5 h-5 text-[#4A5056] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#1A1C1E]">SeedShop couldn&apos;t reach your store</h2>
+              <p className="text-xs text-[#616A75] mt-0.5">
+                This is usually temporary. Reload SeedShop to connect again.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1A1C1E] text-white text-xs font-semibold hover:bg-[#2E3236] transition-colors whitespace-nowrap shrink-0"
+          >
+            Reload
+          </button>
+        </div>
+      )}
+
+      {/* Store Connection Prompt if Disconnected (standalone website) */}
+      {!isEmbedded && !shopifyStore && (
         <div className="bg-white border border-[#E1E3E5] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <Store className="w-5 h-5 text-[#4A5056] shrink-0 mt-0.5" />

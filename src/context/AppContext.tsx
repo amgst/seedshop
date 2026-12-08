@@ -70,6 +70,8 @@ export interface ShopifyServerConfig {
 }
 
 interface AppContextValue {
+  /** Running inside the Shopify admin (store connected automatically, no Google sign-in). */
+  isEmbedded: boolean;
   user: User | null;
   authReady: boolean;
   signInWithGoogle: () => Promise<void>;
@@ -192,6 +194,15 @@ function mergeWithStoreResources(
 // Re-check the store when the merchant comes back to the app, at most this often.
 const STORE_REFRESH_MIN_INTERVAL_MS = 15 * 1000;
 
+/**
+ * True when SeedShop runs inside the Shopify admin. There the store that opened the app
+ * is connected automatically, so store switching, token entry and the separate Google
+ * account are standalone-website features only.
+ */
+const IS_EMBEDDED =
+  typeof window !== 'undefined' &&
+  (window.self !== window.top || new URLSearchParams(window.location.search).has('host'));
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -284,8 +295,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // Firebase Auth listener
+  // Firebase Auth listener. Inside the Shopify admin there is no separate account:
+  // history stays in this browser and in the store itself.
   useEffect(() => {
+    if (IS_EMBEDDED) {
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
@@ -483,7 +499,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setShopifyConfig(cfg);
           setMediaBaseUrl((prev) => prev || cfg.defaultMediaBaseUrl);
         }
-        if (sessRes.ok && !embeddedConnected) {
+        // Inside the admin only the store that opened the app may be used, never an
+        // older standalone session left in this browser.
+        if (sessRes.ok && !embeddedConnected && !IS_EMBEDDED) {
           const sess = (await sessRes.json()) as {
             connected: boolean;
             store: ShopifyStoreConnection | null;
@@ -1077,6 +1095,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
+        isEmbedded: IS_EMBEDDED,
         user,
         authReady,
         signInWithGoogle,

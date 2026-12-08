@@ -4,6 +4,7 @@ import { useApp } from '../context/AppContext.tsx';
 
 export function ConnectStoreModal() {
   const {
+    isEmbedded,
     connectModalOpen,
     setConnectModalOpen,
     shopifyConfig,
@@ -19,7 +20,8 @@ export function ConnectStoreModal() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!connectModalOpen) return null;
+  // Inside the Shopify admin the current store is connected automatically.
+  if (!connectModalOpen || isEmbedded) return null;
 
   const handleOAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

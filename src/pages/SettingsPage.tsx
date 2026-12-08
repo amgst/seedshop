@@ -86,6 +86,7 @@ function ImportStatsSection({
 
 export function SettingsPage() {
   const {
+    isEmbedded,
     shopifyStore,
     shopifyConfig,
     setConnectModalOpen,
@@ -110,7 +111,9 @@ export function SettingsPage() {
       <div>
         <h2 className="text-lg font-display font-bold text-[#1A1C1E]">Settings</h2>
         <p className="text-xs text-[#616A75] mt-0.5">
-          Manage your Shopify store connection, image CDN host, and app webhook endpoints.
+          {isEmbedded
+            ? 'Your store connection and everything SeedShop has added to this store.'
+            : 'Manage your Shopify store connection, image CDN host, and app webhook endpoints.'}
         </p>
       </div>
 
@@ -124,7 +127,9 @@ export function SettingsPage() {
                 Shopify Store Connection
               </h3>
               <p className="text-xs text-[#616A75] mt-0.5">
-                Access tokens are encrypted on the backend and never exposed to browser scripts.
+                {isEmbedded
+                  ? 'SeedShop connects to this store automatically when you open it from your Shopify admin.'
+                  : 'Access tokens are encrypted on the backend and never exposed to browser scripts.'}
               </p>
             </div>
           </div>
@@ -158,23 +163,36 @@ export function SettingsPage() {
                 {shopifyConfig?.apiVersion || '—'}
               </span>
             </div>
-            <div className="pt-3 border-t border-[#E1E3E5] flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setConnectModalOpen(true)}
-                className="px-3.5 py-1.5 rounded-lg border border-[#C9CCCF] bg-white text-xs font-medium text-[#1A1C1E] hover:bg-[#F1F2F4]"
-              >
-                Switch Store
-              </button>
-              <button
-                type="button"
-                onClick={() => void disconnectStore()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#D72C0D] bg-white text-[#D72C0D] text-xs font-medium hover:bg-[#FFF4F4]"
-              >
-                <Unplug className="w-3.5 h-3.5" />
-                Disconnect
-              </button>
-            </div>
+            {!isEmbedded && (
+              <div className="pt-3 border-t border-[#E1E3E5] flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setConnectModalOpen(true)}
+                  className="px-3.5 py-1.5 rounded-lg border border-[#C9CCCF] bg-white text-xs font-medium text-[#1A1C1E] hover:bg-[#F1F2F4]"
+                >
+                  Switch Store
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void disconnectStore()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[#D72C0D] bg-white text-[#D72C0D] text-xs font-medium hover:bg-[#FFF4F4]"
+                >
+                  <Unplug className="w-3.5 h-3.5" />
+                  Disconnect
+                </button>
+              </div>
+            )}
+          </div>
+        ) : isEmbedded ? (
+          <div className="flex items-center justify-between p-4 rounded-lg bg-[#F7F8F9] border border-[#E1E3E5]">
+            <span className="text-xs text-[#616A75]">SeedShop couldn&apos;t reach your store.</span>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#008060] text-white text-xs font-semibold hover:bg-[#006E52]"
+            >
+              Reload
+            </button>
           </div>
         ) : (
           <div className="flex items-center justify-between p-4 rounded-lg bg-[#F7F8F9] border border-[#E1E3E5]">
@@ -202,8 +220,8 @@ export function SettingsPage() {
         />
       )}
 
-
-      {/* Media CDN / R2 Storage URL */}
+      {/* Media CDN / R2 Storage URL (standalone website only: developer configuration) */}
+      {!isEmbedded && (
       <section className="bg-white border border-[#E1E3E5] rounded-xl p-6 space-y-4">
         <div className="flex items-start gap-3">
           <Globe className="w-5 h-5 text-[#1A1C1E] mt-0.5 shrink-0" />
@@ -233,9 +251,10 @@ export function SettingsPage() {
           </button>
         </form>
       </section>
+      )}
 
-      {/* Shopify App Review & Webhook Endpoints */}
-      {shopifyConfig && (
+      {/* Shopify App Review & Webhook Endpoints (standalone website only) */}
+      {shopifyConfig && !isEmbedded && (
         <section className="bg-white border border-[#E1E3E5] rounded-xl p-6 space-y-4">
           <div className="flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-[#008060] mt-0.5 shrink-0" />
