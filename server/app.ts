@@ -23,7 +23,6 @@ import {
   checkSeedShopOwnership,
   sanitizeBatchId,
   createOrGetShopifyCollection,
-  createCoffeePurchase,
   getSeedShopStats,
   listSeedShopCollections,
   recordImportedCounts,
@@ -61,9 +60,6 @@ const DEFAULT_SCOPES = 'read_products,write_products,read_inventory,write_invent
 // Each batch request must finish well inside the function time limit (60s).
 const MAX_PRODUCTS_PER_BATCH = 5;
 const MAX_COLLECTIONS_PER_BATCH = 10;
-
-// Price of the optional "buy SeedShop a coffee" one-time charge, in USD.
-const COFFEE_PRICE_USD = Number(process.env.COFFEE_PRICE_USD) > 0 ? Number(process.env.COFFEE_PRICE_USD) : 4;
 
 /** Adds this batch's newly created items to the lifetime stats; never fails the import. */
 async function recordBatch(session: ShopSession, results: ImportItemResult[]): Promise<void> {
@@ -771,49 +767,15 @@ export function createApp(): express.Express {
     return res.json({ results });
   });
 
-  // Lifetime imported / removed / live counts, plus coffee purchases.
+  // Lifetime imported / removed / live counts.
   app.get('/api/shopify/stats', async (req, res) => {
     const session = requireShopifySession(req, res);
     if (!session) return;
     try {
       const stats = await getSeedShopStats(session.shopDomain, session.accessToken, CATALOG.collections);
-      return res.json({
-        ...stats,
-        coffee: {
-          ...stats.coffee,
-          priceUsd: COFFEE_PRICE_USD,
-          // Shopify billing works only for the installed app, not custom app tokens.
-          available: session.meta.connectionMethod === 'oauth',
-        },
-      });
+      return res.json(stats);
     } catch (err) {
       return res.status(502).json({ error: errorMessage(err) || 'Failed to load SeedShop stats.' });
-    }
-  });
-
-  // Starts the optional one-time "buy SeedShop a coffee" charge.
-  app.post('/api/billing/coffee', async (req, res) => {
-    const session = requireShopifySession(req, res);
-    if (!session) return;
-    if (session.meta.connectionMethod !== 'oauth') {
-      return res.status(400).json({ error: 'Install SeedShop from Shopify to buy a coffee.' });
-    }
-    const apiKey = process.env.SHOPIFY_API_KEY || '';
-    const storeHandle = session.shopDomain.replace(/\.myshopify\.com$/, '');
-    // After approving, Shopify sends the merchant back to SeedShop's Settings page in the admin.
-    const returnUrl = apiKey
-      ? `https://admin.shopify.com/store/${storeHandle}/apps/${apiKey}/settings`
-      : `${getAppBaseUrl(req)}/settings`;
-    try {
-      const confirmationUrl = await createCoffeePurchase(
-        session.shopDomain,
-        session.accessToken,
-        COFFEE_PRICE_USD,
-        returnUrl
-      );
-      return res.json({ confirmationUrl });
-    } catch (err) {
-      return res.status(502).json({ error: errorMessage(err) || 'Failed to start the coffee purchase.' });
     }
   });
 

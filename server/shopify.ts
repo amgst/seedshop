@@ -833,13 +833,11 @@ export async function deleteShopifyCollection(
 }
 
 // ---------------------------------------------------------
-// Lifetime import stats and "buy a coffee" support
+// Lifetime import stats
 // ---------------------------------------------------------
 
 /** Lifetime counters, kept in an app-owned metafield on the app installation. */
 const SEEDSHOP_STATS = { namespace: '$app', key: 'stats' };
-/** Name of the one-time charge a merchant approves to buy SeedShop a coffee. */
-export const COFFEE_PURCHASE_NAME = 'Coffee for SeedShop';
 
 export interface LifetimeStats {
   productsImported: number;
@@ -849,8 +847,6 @@ export interface LifetimeStats {
 interface InstallationState {
   installationId: string;
   stats: LifetimeStats;
-  coffeesBought: number;
-  partnerDevelopment: boolean;
 }
 
 function parseStats(value: string | undefined | null): LifetimeStats {
@@ -866,30 +862,22 @@ function parseStats(value: string | undefined | null): LifetimeStats {
 async function getInstallationState(shopDomain: string, accessToken: string): Promise<InstallationState> {
   const query = `
     query SeedShopInstallation {
-      shop { plan { partnerDevelopment } }
       currentAppInstallation {
         id
         stats: metafield(namespace: "${SEEDSHOP_STATS.namespace}", key: "${SEEDSHOP_STATS.key}") { value }
-        oneTimePurchases(first: 100) { nodes { name status } }
       }
     }
   `;
   const { data } = await shopifyGraphQL<{
-    shop: { plan?: { partnerDevelopment?: boolean } };
     currentAppInstallation: {
       id: string;
       stats: { value: string } | null;
-      oneTimePurchases: { nodes: Array<{ name: string; status: string }> };
     };
   }>(shopDomain, accessToken, query);
   const install = data.currentAppInstallation;
   return {
     installationId: install.id,
     stats: parseStats(install.stats?.value),
-    coffeesBought: install.oneTimePurchases.nodes.filter(
-      (p) => p.name === COFFEE_PURCHASE_NAME && p.status === 'ACTIVE'
-    ).length,
-    partnerDevelopment: Boolean(data.shop.plan?.partnerDevelopment),
   };
 }
 
@@ -945,7 +933,6 @@ async function countSeedShopProducts(shopDomain: string, accessToken: string): P
 export interface SeedShopStats {
   products: { imported: number; removed: number; live: number };
   collections: { imported: number; removed: number; live: number };
-  coffee: { bought: number; testMode: boolean };
 }
 
 /**
@@ -989,47 +976,5 @@ export async function getSeedShopStats(
       live: liveCollections,
       removed: stats.collectionsImported - liveCollections,
     },
-    coffee: {
-      bought: state.coffeesBought,
-      testMode: state.partnerDevelopment || process.env.SHOPIFY_BILLING_TEST === 'true',
-    },
   };
-}
-
-/**
- * Creates the one-time "coffee" charge and returns the Shopify page where the merchant
- * approves it. Development stores can only take test charges, which cost nothing.
- */
-export async function createCoffeePurchase(
-  shopDomain: string,
-  accessToken: string,
-  amount: number,
-  returnUrl: string
-): Promise<string> {
-  const state = await getInstallationState(shopDomain, accessToken);
-  const test = state.partnerDevelopment || process.env.SHOPIFY_BILLING_TEST === 'true';
-  const mutation = `
-    mutation BuyCoffee($name: String!, $price: MoneyInput!, $returnUrl: URL!, $test: Boolean) {
-      appPurchaseOneTimeCreate(name: $name, price: $price, returnUrl: $returnUrl, test: $test) {
-        confirmationUrl
-        userErrors { field message }
-      }
-    }
-  `;
-  const { data } = await shopifyGraphQL<{
-    appPurchaseOneTimeCreate: {
-      confirmationUrl: string | null;
-      userErrors: Array<{ field?: string[]; message: string }>;
-    };
-  }>(shopDomain, accessToken, mutation, {
-    name: COFFEE_PURCHASE_NAME,
-    price: { amount: amount.toFixed(2), currencyCode: 'USD' },
-    returnUrl,
-    test,
-  });
-  const result = data.appPurchaseOneTimeCreate;
-  if (result.userErrors.length || !result.confirmationUrl) {
-    throw new Error(result.userErrors.map((e) => e.message).join('; ') || 'Shopify did not return a payment page.');
-  }
-  return result.confirmationUrl;
 }

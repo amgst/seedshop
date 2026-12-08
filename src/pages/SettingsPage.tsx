@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Store, CheckCircle2, Globe, ShieldCheck, Unplug, Link2, BarChart3, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
-import { CoffeeCard } from '../components/CoffeeCard.tsx';
 import { useSeedShopStats, type SeedShopStats } from '../lib/useSeedShopStats.ts';
 
 function StatTile({ label, value, hint, tone }: { label: string; value: number; hint: string; tone: string }) {
@@ -203,7 +202,6 @@ export function SettingsPage() {
         />
       )}
 
-      {shopifyStore && <CoffeeCard coffee={stats?.coffee} />}
 
       {/* Media CDN / R2 Storage URL */}
       <section className="bg-white border border-[#E1E3E5] rounded-xl p-6 space-y-4">
