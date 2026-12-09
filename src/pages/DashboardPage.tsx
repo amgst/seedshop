@@ -52,7 +52,7 @@ const CATEGORY_CARDS: Array<{
   },
   {
     name: 'Digital Print',
-    subtitle: 'Polaroid prints, sticky photo tiles, magnets & mugs',
+    subtitle: 'Instant photo prints, sticky photo tiles, magnets & mugs',
     image: '/media/images/demo_photo_prints_1795859581360.jpg',
   },
 ];

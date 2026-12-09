@@ -25,7 +25,7 @@ const FILE_BEAUTY_CREAM = 'beauty_cream_cleanser_spf_1795860344164.jpg';
 const FILE_HOME_VASE = 'demo_homedecor_vase_1795857726755.jpg';
 const FILE_HOME_CANDLE = 'botanical_candle_linen_1795859848859.jpg';
 const FILE_PRINT_OVERVIEW = 'demo_photo_prints_1795859581360.jpg';
-const FILE_PRINT_POLAROID = 'polaroid_photo_prints_1795859847684.jpg';
+const FILE_PRINT_INSTANT = 'instant_photo_prints_1795859847684.jpg';
 const FILE_PRINT_TILES = 'sticky_photo_wall_tiles_1795859848158.jpg';
 const FILE_PRINT_MUG_CUBE = 'photo_mug_rotating_cube_1795859847397.jpg';
 const FILE_PRINT_LABELS = 'waterproof_labels_stickers_1795859848613.jpg';
@@ -39,7 +39,7 @@ const IMG_BEAUTY = `/media/images/${FILE_BEAUTY}`;
 const IMG_HOME_DECOR = `/media/images/${FILE_HOME_VASE}`;
 const IMG_HOME_CANDLE = `/media/images/${FILE_HOME_CANDLE}`;
 const IMG_DIGITAL_PRINT = `/media/images/${FILE_PRINT_OVERVIEW}`;
-const IMG_PRINT_POLAROID = `/media/images/${FILE_PRINT_POLAROID}`;
+const IMG_PRINT_INSTANT = `/media/images/${FILE_PRINT_INSTANT}`;
 const IMG_PRINT_TILES = `/media/images/${FILE_PRINT_TILES}`;
 const IMG_PRINT_MUG_CUBE = `/media/images/${FILE_PRINT_MUG_CUBE}`;
 const IMG_PRINT_LABELS = `/media/images/${FILE_PRINT_LABELS}`;
@@ -355,7 +355,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
     category: 'Furniture',
     count: 100,
     skuPrefix: 'FRN',
-    vendors: ['Solvang Living', 'Hearth & Timber', 'Atelier Oak', 'Formhaus', 'Kvadrat Home'],
+    vendors: ['Solvang Living', 'Hearth & Timber', 'Atelier Oak', 'Formhaus', 'Kvarta Home'],
     adjectives: ['Scandinavian', 'Solid Oak', 'Architectural', 'Minimalist', 'Curved', 'Modular', 'Hand-Joined', 'Low-Profile'],
     materials: [
       'FSC-certified kiln-dried white oak',
@@ -716,7 +716,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
     category: 'Digital Print',
     count: 100,
     skuPrefix: 'DPR',
-    vendors: ['PrintCraft Lab', 'MemoryTile Co.', 'SnapPress Studio', 'Keepsake Print', 'PolaroidPress'],
+    vendors: ['PrintCraft Lab', 'MemoryTile Co.', 'SnapPress Studio', 'Keepsake Print', 'InstantPress'],
     adjectives: ['Custom', 'Personalized', 'Vintage', 'Classic', 'Waterproof', 'Glossy', 'Matte', 'Restickable'],
     seriesNames: [
       'Pack of 12',
@@ -741,13 +741,13 @@ const BLUEPRINTS: CategoryBlueprint[] = [
       'crystal-clear optical acrylic with precision laser engraving',
     ],
     defaultImage: IMG_DIGITAL_PRINT,
-    secondaryImage: IMG_PRINT_POLAROID,
+    secondaryImage: IMG_PRINT_INSTANT,
     defaultFile: FILE_PRINT_OVERVIEW,
-    secondaryFile: FILE_PRINT_POLAROID,
+    secondaryFile: FILE_PRINT_INSTANT,
     allowFlip: false,
     nouns: [
       {
-        name: 'Retro Polaroid Photo Prints',
+        name: 'Retro Instant Photo Prints',
         productType: 'Photo Prints',
         basePrice: 12,
         option1Name: 'Pack Size',
@@ -756,7 +756,7 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Values: ['Matte', 'Glossy'],
         prefixes: ['Custom', 'Vintage', 'Classic', 'Matte', 'Glossy'],
         editions: ['Pack of 12', 'Pack of 24', 'White Border', 'Black Border', 'Travel Pack', 'Gift Set'],
-        primaryFile: FILE_PRINT_POLAROID,
+        primaryFile: FILE_PRINT_INSTANT,
         primaryFocus: { x: 0.24, y: 0.12, w: 0.52, h: 0.74 },
         secondaryFile: FILE_PRINT_OVERVIEW,
         collectionSlug: 'retro-photo-prints',
@@ -784,12 +784,12 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option1Name: 'Quantity',
         option1Values: ['4 Magnets', '8 Magnets', '12 Magnets'],
         option2Name: 'Shape',
-        option2Values: ['Square 2.5x2.5"', 'Mini Polaroid'],
-        prefixes: ['Custom', 'Glossy', 'Vintage', 'Square', 'Mini Polaroid'],
+        option2Values: ['Square 2.5x2.5"', 'Mini Instant'],
+        prefixes: ['Custom', 'Glossy', 'Vintage', 'Square', 'Mini Instant'],
         editions: ['Set of 4', 'Set of 8', 'Set of 12', 'Family Pack', 'Gift Box'],
         primaryFile: FILE_PRINT_OVERVIEW,
         primaryFocus: { x: 0.04, y: 0.06, w: 0.52, h: 0.58 },
-        secondaryFile: FILE_PRINT_POLAROID,
+        secondaryFile: FILE_PRINT_INSTANT,
         collectionSlug: 'magnets-mugs-cubes',
       },
       {
@@ -865,9 +865,9 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Values: ['4-Frame Classic', '3-Frame Date Strip'],
         prefixes: ['Vintage', 'Custom', '4-Frame', 'Party', 'Classic'],
         editions: ['4-Strip Pack', '8-Strip Pack', '16-Strip Party Bundle', 'Bookmark Set'],
-        primaryFile: FILE_PRINT_POLAROID,
+        primaryFile: FILE_PRINT_INSTANT,
         primaryFocus: { x: 0.64, y: 0.22, w: 0.34, h: 0.68 },
-        secondaryFile: FILE_PRINT_POLAROID,
+        secondaryFile: FILE_PRINT_INSTANT,
         collectionSlug: 'retro-photo-prints',
       },
       {
@@ -910,9 +910,9 @@ const BLUEPRINTS: CategoryBlueprint[] = [
         option2Values: ['Laminated Matte', 'High Gloss'],
         prefixes: ['Laminated', 'Custom', 'Pocket-Size', 'Glossy', 'Double-Sided'],
         editions: ['8-Card Pack', '16-Card Pack', 'Couple Wallet Set', 'Keepsake Pack'],
-        primaryFile: FILE_PRINT_POLAROID,
+        primaryFile: FILE_PRINT_INSTANT,
         primaryFocus: { x: 0.02, y: 0.25, w: 0.42, h: 0.65 },
-        secondaryFile: FILE_PRINT_POLAROID,
+        secondaryFile: FILE_PRINT_INSTANT,
         collectionSlug: 'retro-photo-prints',
       },
       {
@@ -999,7 +999,7 @@ const COLLECTION_METADATA: Omit<DemoCollection, 'productCount'>[] = [
   { id: 'col-wall-table-accents', slug: 'wall-table-accents', title: 'Wall & Table Accents', description: 'Turned white oak trays and honed travertine architectural objects.', category: 'Home Decor', templateId: 'tpl-home-decor-store', imagePath: IMG_HOME_DECOR },
 
   // Custom Print & Photo Shop (4 collections)
-  { id: 'col-retro-photo-prints', slug: 'retro-photo-prints', title: 'Retro & Photo Prints', description: 'Polaroid-style photo prints, photo booth strips, and laminated wallet photo cards.', category: 'Digital Print', templateId: 'tpl-digital-print-studio', imagePath: IMG_PRINT_POLAROID },
+  { id: 'col-retro-photo-prints', slug: 'retro-photo-prints', title: 'Retro & Photo Prints', description: 'Instant-style photo prints, photo booth strips, and laminated wallet photo cards.', category: 'Digital Print', templateId: 'tpl-digital-print-studio', imagePath: IMG_PRINT_INSTANT },
   { id: 'col-wall-tiles-frames', slug: 'wall-tiles-frames', title: 'Sticky Wall Tiles & Frames', description: 'Restickable photo wall tiles, hexagon grids, crossword tiles, and acrylic name frames.', category: 'Digital Print', templateId: 'tpl-digital-print-studio', imagePath: IMG_PRINT_TILES },
   { id: 'col-magnets-mugs-cubes', slug: 'magnets-mugs-cubes', title: 'Photo Magnets, Mugs & Cubes', description: 'Custom fridge magnets, ceramic photo mugs, rotating 6-photo cubes, and cushions.', category: 'Digital Print', templateId: 'tpl-digital-print-studio', imagePath: IMG_PRINT_MUG_CUBE },
   { id: 'col-labels-tags-stickers', slug: 'labels-tags-stickers', title: 'Name Labels, Tags & Stickers', description: 'Waterproof school name labels, personalized bag tags, and die-cut photo stickers.', category: 'Digital Print', templateId: 'tpl-digital-print-studio', imagePath: IMG_PRINT_LABELS },
@@ -1276,7 +1276,7 @@ function generateCatalog(): {
       slug: 'digital-print-studio',
       name: 'Custom Photo & Print Shop',
       category: 'Digital Print',
-      description: 'Retro Polaroid photo prints, restickable wall photo tiles, fridge magnets, photo mugs, rotating cubes, and waterproof name labels.',
+      description: 'Retro instant photo prints, restickable wall photo tiles, fridge magnets, photo mugs, rotating cubes, and waterproof name labels.',
       targetProducts: 40,
       targetCollections: 4,
       coverImage: IMG_DIGITAL_PRINT,
